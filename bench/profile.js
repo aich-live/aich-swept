@@ -9,16 +9,18 @@ for (const node of nodes) {
 }
 
 function phase(node) {
+  let reeds = false;
   for (let n = node; n; n = parents.get(n.id)) {
     const { functionName: name, url } = n.callFrame;
     if (name === "(garbage collector)") return "GC";
     if (url.endsWith("/dist/ground.js")) return "terrain";
     if (url.endsWith("/dist/sweep.js") && name === "check") return "collision";
     if (url.endsWith("/dist/sweep.js") && name === "receipt") return "receipt";
+    if (url.endsWith("/dist/reeds.js")) reeds = true;
     if (!url.endsWith("/dist/search.js")) continue;
     if (name === "expand") return "analytic expansion";
     if (name === "attempt") return "trial traversal";
-    if (name === "distance") return "heuristic distance";
+    if (name === "distance" || (name === "plan" && reeds)) return "heuristic";
     if (name === "plan") return "queue, ranking and expansion";
   }
   return "other";

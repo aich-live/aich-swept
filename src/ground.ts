@@ -8,35 +8,85 @@ function plane(t: Triangle) {
   const [a, b, c] = t.map(([x, y]): Point => [x, y]) as [Point, Point, Point];
   const area = cross(a, b, c);
   if (!area) throw new RangeError("degenerate triangle");
-  const weights = (p: Point) => [cross(b, c, p), cross(c, a, p), cross(a, b, p)].map(w => w / area);
-  return { weights, z: (p: Point) => weights(p).reduce((sum, w, i) => sum + w * t[i]![2], 0) };
+  return { a, b, c, area, z: (p: Point) =>
+    cross(b, c, p) / area * t[0][2] + cross(c, a, p) / area * t[1][2] + cross(a, b, p) / area * t[2][2] };
 }
 
-function mesh(triangles: Triangle[], p: Point, q: Point) {
-  const planes = triangles.map(plane);
-  const cuts = [0, 1];
-  for (const { weights } of planes) {
-    const end = weights(q);
-    weights(p).forEach((w, i) => {
-      const t = w / (w - end[i]!);
-      if (t > 0 && t < 1) cuts.push(t);
-    });
+type Face = ReturnType<typeof plane>;
+
+export function terrain(ground?: Ground) {
+  if (!Array.isArray(ground)) return ground;
+  const faces = ground.map(plane);
+  // Bound products and quotients away from overflow in the zero-height shortcut.
+  const zero = faces.every(f => Math.abs(f.area) >= 1e-60) &&
+    ground.every(t => t.every(([x, y, z]) => z === 0 && Math.abs(x) <= 1e60 && Math.abs(y) <= 1e60));
+  return { faces, zero, triangles: ground };
+}
+
+function faceAt(faces: Face[], p: Point) {
+  for (const f of faces) {
+    const { a, b, c, area } = f;
+    if (cross(b, c, p) / area >= -1e-10 && cross(c, a, p) / area >= -1e-10 &&
+      cross(a, b, p) / area >= -1e-10) return f;
   }
+}
+
+function split(cuts: number[], start: number, end: number) {
+  const t = start / (start - end);
+  if (t > 0 && t < 1) cuts.push(t);
+}
+
+function crossings(faces: Face[], p: Point, q: Point) {
+  const cuts = [0, 1];
+  for (const { a, b, c, area } of faces) {
+    split(cuts, cross(b, c, p) / area, cross(b, c, q) / area);
+    split(cuts, cross(c, a, p) / area, cross(c, a, q) / area);
+    split(cuts, cross(a, b, p) / area, cross(a, b, q) / area);
+  }
+  if (cuts.length > 2) cuts.sort((a, b) => a - b);
+  return cuts;
+}
+
+function mesh(faces: Face[], p: Point, q: Point) {
+  const cuts = crossings(faces, p, q);
   const at = (t: number): Point => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-  cuts.sort((a, b) => a - b);
   const boundary = (point: Point) => {
-    const face = planes.find(f => f.weights(point).every(w => w >= -1e-10));
-    const z = face?.z(point) ?? NaN;
+    const z = faceAt(faces, point)?.z(point) ?? NaN;
     return { start: z, end: z, span: 0 };
   };
-  const interior = cuts.slice(1).flatMap((b, i) => {
-    const a = cuts[i]!;
-    if (b - a < 1e-10) return [];
-    const mid = at((a + b) / 2);
-    const face = planes.find(f => f.weights(mid).every(w => w >= -1e-10));
-    return [{ start: face?.z(at(a)) ?? NaN, end: face?.z(at(b)) ?? NaN, span: b - a }];
-  });
-  return [boundary(p), ...interior, boundary(q)];
+  const spans = [boundary(p)];
+  for (let i = 1; i < cuts.length; i++) {
+    const a = cuts[i - 1]!;
+    const b = cuts[i]!;
+    if (b - a < 1e-10) continue;
+    const face = faceAt(faces, at((a + b) / 2));
+    spans.push({ start: face?.z(at(a)) ?? NaN, end: face?.z(at(b)) ?? NaN, span: b - a });
+  }
+  spans.push(boundary(q));
+  return spans;
+}
+
+// The support test is unchanged on a zero mesh. Skip constructing spans,
+// pitch and roll planes and body hulls because every supported height is zero.
+function level(faces: Face[], a: Pose, b: Pose, v: Profile) {
+  for (const axle of [0, v.wheelbase]) {
+    for (const side of [-v.trackWidth / 2, v.trackWidth / 2]) {
+      const p = local(a, axle, side);
+      const q = local(b, axle, side);
+      if (Math.abs(p[0]) > 1e60 || Math.abs(p[1]) > 1e60 ||
+        Math.abs(q[0]) > 1e60 || Math.abs(q[1]) > 1e60) return undefined;
+      if (!faceAt(faces, p) || !faceAt(faces, q)) return "step";
+      const cuts = crossings(faces, p, q);
+      for (let i = 1; i < cuts.length; i++) {
+        const lo = cuts[i - 1]!;
+        const hi = cuts[i]!;
+        if (hi - lo < 1e-10) continue;
+        const t = (lo + hi) / 2;
+        if (!faceAt(faces, [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t])) return "step";
+      }
+    }
+  }
+  return { low: 0, high: 0 };
 }
 
 function intervals(distance: number, width: number) {
@@ -58,8 +108,13 @@ function sample(width: number, height: Exclude<Ground, Triangle[]>, p: Point, q:
   });
 }
 
-export function track(a: Pose, b: Pose, v: Profile, ground?: Ground, width = 0) {
-  if (!ground) return { low: 0, high: 0 };
+export function track(a: Pose, b: Pose, v: Profile, surface: ReturnType<typeof terrain>, width = 0) {
+  if (!surface) return { low: 0, high: 0 };
+  if (typeof surface !== "function" && surface.zero) {
+    const result = level(surface.faces, a, b, v);
+    if (result) return result;
+  }
+  const ground = typeof surface === "function" ? surface : surface.triangles;
   let low = Infinity;
   let high = -Infinity;
   const from: number[] = [];
@@ -69,7 +124,8 @@ export function track(a: Pose, b: Pose, v: Profile, ground?: Ground, width = 0) 
       const p = local(a, axle, side);
       const q = local(b, axle, side);
       const distance = norm(q[0] - p[0], q[1] - p[1]);
-      const spans: Span[] = typeof ground === "function" ? sample(width, ground, p, q) : mesh(ground, p, q);
+      const spans: Span[] = typeof surface === "function" ? sample(width, surface, p, q) :
+        mesh(surface.faces, p, q);
       from.push(spans[0]!.start);
       const last = spans.at(-1)!;
       to.push(last.actual ?? last.end);

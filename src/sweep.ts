@@ -1,7 +1,7 @@
 // The planner and path receipts share the same chord checks.
 // Obstacle heights are absolute, headroom is relative to the ground.
-import { bounds, separate, chord, gap, envelope, union } from "./geometry.js";
-import { track } from "./ground.js";
+import { bounds, separate, cornersOfChord, hull, gap, envelope, union } from "./geometry.js";
+import { terrain, track } from "./ground.js";
 import { advance, type Move, type Pose } from "./motion.js";
 import { axleRadius, type Site } from "./site.js";
 import { lengthOf } from "./reeds.js";
@@ -14,18 +14,21 @@ interface Readings {
   minima: number[];
 }
 export function prepare(s: Site) {
-  return { ...s, boxes: s.obstacles?.map(o => bounds(o.polygon)) ?? [] };
+  return { ...s, surface: terrain(s.ground), boxes: s.obstacles?.map(o => bounds(o.polygon)) ?? [] };
 }
 export type Prepared = ReturnType<typeof prepare>;
 
 export function check(site: Prepared, a: Pose, b: Pose, readings?: Readings): Fault | undefined {
   const v = site.profile;
-  const z = track(a, b, v, site.ground, site.minFeatureWidth);
+  const z = track(a, b, v, site.surface, site.minFeatureWidth);
   if (typeof z === "string") return { reason: z, ids: [] };
   if ((site.headroomM ?? Infinity) < v.height) return { reason: "headroom", ids: [] };
   if (!readings && !site.obstacles?.length) return;
-  const ring = chord(a, b, v, site.collisionMargin);
-  const box = bounds(ring);
+  // A convex hull has the same axis bounds as its input. Build it only
+  // when a candidate survives both the box and vertical tests.
+  const corners = cornersOfChord(a, b, v, site.collisionMargin);
+  const box = bounds(corners);
+  let ring: typeof corners | undefined;
   const ids: string[] = [];
   let body = false;
   for (const [i, o] of (site.obstacles ?? []).entries()) {
@@ -34,6 +37,7 @@ export function check(site: Prepared, a: Pose, b: Pose, readings?: Readings): Fa
     const vertical = Math.max(0, space - v.height, z.low + v.clearance - o.topM);
     const lowHead = (o.headroomM ?? Infinity) < v.height;
     if (!readings && vertical > 0 && !lowHead) continue;
+    ring ??= hull(corners);
     const horizontal = gap(ring, o.polygon);
     if (readings) {
       const dz = Math.min(vertical, (o.headroomM ?? Infinity) - v.height);

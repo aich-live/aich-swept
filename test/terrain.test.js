@@ -81,3 +81,19 @@ test("forward descent of a 14% ramp with metre-long half-grade transitions", () 
   });
   assert.ok(plan({ ...site, start, target: { ...start, y: -10.5 }, profile, ground }).ok);
 });
+
+test("a level mesh still needs support between consecutive wheel samples", () => {
+  const left = patch(-5, 2.60, -5, 5, 0);
+  const right = patch(2.61, 15, -5, 5, 0);
+  const result = plan({ ...site, ground: [...left, ...right] });
+  assert.equal(result.ok, false);
+  assert.equal(result.obstruction.reason, "step");
+  const bridge = patch(2.60, 2.61, -5, 5, 0);
+  const ground = [...left, ...bridge, ...right];
+  assert.deepEqual(plan({ ...site, ground }), plan(site));
+});
+
+test("zero mesh support is independent of triangle winding", () => {
+  const ground = patch(-5, 15, -5, 5, 0).map(t => t.reverse());
+  assert.deepEqual(plan({ ...site, ground }), plan(site));
+});

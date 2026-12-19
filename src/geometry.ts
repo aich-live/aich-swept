@@ -15,7 +15,7 @@ function chain(points: Point[]) {
   }
   return out.slice(0, -1);
 }
-export function chord(a: Pose, b: Pose, v: Profile, padding = 0) {
+export function cornersOfChord(a: Pose, b: Pose, v: Profile, padding = 0) {
   const front = v.length - v.rearOverhang;
   const reach = norm(Math.max(front, v.rearOverhang) + padding,
     axleRadius(v) + v.width / 2 + padding);
@@ -31,10 +31,14 @@ export function chord(a: Pose, b: Pose, v: Profile, padding = 0) {
       corners.push([u - w * s, y + w * c], [u + w * s, y - w * c]);
     }
   }
-  return hull(corners);
+  return corners;
 }
 
-function hull(points: Point[]) {
+export function chord(a: Pose, b: Pose, v: Profile, padding = 0) {
+  return hull(cornersOfChord(a, b, v, padding));
+}
+
+export function hull(points: Point[]) {
   points.sort(([x, y], [u, z]) => x - u || y - z);
   return [...chain(points), ...chain(points.reverse())];
 }
