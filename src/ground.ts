@@ -17,10 +17,7 @@ type Face = ReturnType<typeof plane>;
 export function terrain(ground?: Ground) {
   if (!Array.isArray(ground)) return ground;
   const faces = ground.map(plane);
-  // Bound products and quotients away from overflow in the zero-height shortcut.
-  const zero = faces.every(f => Math.abs(f.area) >= 1e-60) &&
-    ground.every(t => t.every(([x, y, z]) => z === 0 && Math.abs(x) <= 1e60 && Math.abs(y) <= 1e60));
-  return { faces, zero, triangles: ground };
+  return { faces, triangles: ground };
 }
 
 function faceAt(faces: Face[], p: Point) {
@@ -66,29 +63,6 @@ function mesh(faces: Face[], p: Point, q: Point) {
   return spans;
 }
 
-// The support test is unchanged on a zero mesh. Skip constructing spans,
-// pitch and roll planes and body hulls because every supported height is zero.
-function level(faces: Face[], a: Pose, b: Pose, v: Profile) {
-  for (const axle of [0, v.wheelbase]) {
-    for (const side of [-v.trackWidth / 2, v.trackWidth / 2]) {
-      const p = local(a, axle, side);
-      const q = local(b, axle, side);
-      if (Math.abs(p[0]) > 1e60 || Math.abs(p[1]) > 1e60 ||
-        Math.abs(q[0]) > 1e60 || Math.abs(q[1]) > 1e60) return undefined;
-      if (!faceAt(faces, p) || !faceAt(faces, q)) return "step";
-      const cuts = crossings(faces, p, q);
-      for (let i = 1; i < cuts.length; i++) {
-        const lo = cuts[i - 1]!;
-        const hi = cuts[i]!;
-        if (hi - lo < 1e-10) continue;
-        const t = (lo + hi) / 2;
-        if (!faceAt(faces, [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t])) return "step";
-      }
-    }
-  }
-  return { low: 0, high: 0 };
-}
-
 function intervals(distance: number, width: number) {
   const count = Math.max(1, Math.ceil(2 * distance / width));
   if (count > 100000) throw new RangeError("feature width too small");
@@ -110,10 +84,6 @@ function sample(width: number, height: Exclude<Ground, Triangle[]>, p: Point, q:
 
 export function track(a: Pose, b: Pose, v: Profile, surface: ReturnType<typeof terrain>, width = 0) {
   if (!surface) return { low: 0, high: 0 };
-  if (typeof surface !== "function" && surface.zero) {
-    const result = level(surface.faces, a, b, v);
-    if (result) return result;
-  }
   const ground = typeof surface === "function" ? surface : surface.triangles;
   let low = Infinity;
   let high = -Infinity;
@@ -148,11 +118,11 @@ export function track(a: Pose, b: Pose, v: Profile, surface: ReturnType<typeof t
   // Overlapping straight footprints cover the chord. Keep each overhang
   // paired with its own contacts as the axle crosses a grade break.
   if (a.heading === b.heading && norm(a.x - b.x, a.y - b.y) < v.length) {
-    return underbody(ground, chord(a, a, v), width, start, a, v) ??
-      underbody(ground, chord(b, b, v), width, end, b, v) ?? { low, high };
+    return underbody(ground, width, start, a, a, v) ??
+      underbody(ground, width, end, b, b, v) ?? { low, high };
   }
   const limit = (x: number, y: number) => Math.min(start(x, y), end(x, y));
-  const fault = underbody(ground, chord(a, b, v), width, limit, a, v);
+  const fault = underbody(ground, width, limit, a, b, v);
   return fault ?? { low, high };
 }
 
@@ -170,14 +140,17 @@ function floor(p: Pose, v: Profile, z: number[]) {
   return (x: number, y: number) => rear + v.clearance + 1e-8 + dx * (x - p.x) + dy * (y - p.y);
 }
 
-function underbody(ground: Ground, ring: Point[], width: number, limit: ReturnType<typeof floor>,
-  a: Pose, v: Profile) {
+function underbody(ground: Ground, width: number, limit: ReturnType<typeof floor>,
+  a: Pose, b: Pose, v: Profile) {
   if (typeof ground === "function") {
-    const hit = raised(ground, ring, width, limit);
+    const hit = raised(ground, chord(a, b, v), width, limit);
     if (hit) return obstruction(ground, hit, a, v, Math.min(width / 8, 0.01));
   } else {
+    // Only a face with a vertex above the clearance plane can require clipping.
+    let ring: Point[] | undefined;
     for (const t of ground) {
       if (t.every(([x, y, z]) => z <= limit(x, y))) continue;
+      ring ??= chord(a, b, v);
       const face = plane(t);
       const hit = clip(t, ring).find(p => face.z(p) > limit(...p));
       if (hit) return obstruction((x, y) => face.z([x, y]), hit, a, v, 0.01);
