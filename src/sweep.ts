@@ -1,8 +1,8 @@
 // The planner and path receipts share the same chord checks.
 // Obstacle heights are absolute, headroom is relative to the ground.
-import { bounds, separate, chord, gap, union } from "./geometry.js";
+import { bounds, separate, chord, gap, envelope, union } from "./geometry.js";
 import { track } from "./ground.js";
-import { advance, type Move, type Point, type Pose } from "./motion.js";
+import { advance, type Move, type Pose } from "./motion.js";
 import { axleRadius, type Site } from "./site.js";
 import { lengthOf } from "./reeds.js";
 
@@ -65,7 +65,7 @@ export function receipt(s: Prepared, moves: Move[], poseCount: number) {
   const gearChanges: number[] = [];
   const minima = (s.obstacles ?? []).map(() => Infinity);
   const readings: Readings = { minima };
-  const rings: Point[][][] = [];
+  const rings: ReturnType<typeof envelope>[] = [];
   let from = 0;
   let gear = 0;
   for (const { pose, move, index } of samples(s.start, moves, axleRadius(s.profile))) {
@@ -74,25 +74,16 @@ export function receipt(s: Prepared, moves: Move[], poseCount: number) {
     check(s, poses.at(-1)!, pose, readings);
     poses.push(pose);
     if (move === moves[index]) {
-      rings.push(envelope(s, poses.slice(from), move.steer));
+      const margin = (s.collisionMargin ?? 0) + (moves.length > 1 ? 3e-9 : 0);
+      rings.push(envelope(poses.slice(from), move.steer, s.profile, margin));
       from = poses.length - 1;
     }
   }
   if (!moves.length) {
     check(s, s.start, s.start, readings);
-    rings.push([chord(s.start, s.start, s.profile, s.collisionMargin)]);
+    rings.push(envelope(poses, 0, s.profile, s.collisionMargin));
   }
   const clearances = minima.map((distance, i) => ({ id: s.obstacles![i]!.id, distance }));
   return { ok: true as const, poseCount, poses, moves, length: lengthOf(moves), gearChanges,
     directionChanges: gearChanges.length, envelope: union(rings), clearances };
-}
-
-// Use the same conservative chord bounds as collision checks. A straight
-// move needs only one rectangle, regardless of its sample count.
-function envelope(s: Site, poses: Pose[], steer: number) {
-  const a = poses[0]!;
-  const rounding = steer || a.heading % (Math.PI / 2) ? 3e-9 : 0;
-  const pad = (s.collisionMargin ?? 0) + rounding;
-  if (!steer) return [chord(a, poses.at(-1)!, s.profile, pad)];
-  return poses.slice(1).map((b, i) => chord(poses[i]!, b, s.profile, pad));
 }

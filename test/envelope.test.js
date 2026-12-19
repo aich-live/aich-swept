@@ -83,7 +83,8 @@ test("open-site return path encloses the outline every 2 mm", () => {
       const s = Math.sin(q.heading);
       for (const x of [-1.1, 0, 1.4, 2.8, 3.81]) {
         for (const y of [-0.935, 0, 0.935]) {
-          assert.ok(inside(result.envelope, [q.x + x * c - y * s, q.y + x * s + y * c]));
+          const point = [q.x + x * c - y * s, q.y + x * s + y * c];
+          if (!inside(result.envelope, point)) assert.fail(JSON.stringify({ point, q, x, y, steer, i }));
         }
       }
     }

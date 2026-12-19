@@ -1,7 +1,7 @@
 // Convex chord enclosures and Euclidean separation for simple rings.
 // Arc sagitta bounds the deviation of every moving body point.
 import clipping from "polygon-clipping";
-import { sin, cos, norm, type Pose, type Point } from "./motion.js";
+import { sin, cos, norm, local, type Pose, type Point } from "./motion.js";
 import { axleRadius, type Profile } from "./site.js";
 
 export function cross(a: Point, b: Point, p: Point) {
@@ -75,32 +75,37 @@ export function gap(r: Point[], s: Point[]) {
   return best;
 }
 
-// Merge neighbours first so the clipper never has to intersect all the
-// overlapping body rectangles in a long turn at once.
-function merge(rings: Point[][]): Point[][][] {
-  if (rings.length === 1) {
-    const snap = (x: number) => Math.round(x * 1e9) / 1e9;
-    const ring = rings[0]!.map(([x, y]): Point => [snap(x), snap(y)]);
-    return [[[...ring, ring[0]!]]];
-  }
-  const mid = Math.floor(rings.length / 2);
-  const left = merge(rings.slice(0, mid));
-  const right = merge(rings.slice(mid));
-  return left.length && right.length ? clipping.union(left, right) : [];
+// Every point stays outside the inner turning circle. Removing an inscribed
+// polygon from the chord hull therefore preserves the entire swept body.
+export function envelope(poses: Pose[], steer: number, v: Profile, margin = 0) {
+  const a = poses[0]!;
+  const pad = margin + (steer || a.heading % (Math.PI / 2) ? 3e-9 : 0);
+  if (!steer) return { outer: chord(a, poses.at(-1)!, v, pad) };
+  const outer = hull(poses.slice(1).flatMap((b, i) => chord(poses[i]!, b, v, pad)));
+  const r = axleRadius(v);
+  const radius = r - v.width / 2 - pad;
+  if (radius <= 0) return { outer };
+  const [x, y] = local(a, 0, steer * r);
+  const inner = Array.from({ length: 180 }, (_, i) =>
+    local({ x, y, heading: i * Math.PI / 90 }, radius));
+  return { outer, inner };
 }
 
-export function union(moves: Point[][][]) {
+export function union(moves: ReturnType<typeof envelope>[]) {
+  const snap = (x: number) => Math.round(x * 1e9) / 1e9;
+  const ring = (points: Point[]) => points.map(([x, y]): Point => [snap(x), snap(y)]);
   try {
-    const parts = moves.map(merge);
+    const parts = moves.map(({ outer, inner }) => inner
+      ? clipping.difference([ring(outer)], [ring(inner)]) : [[ring(outer)]]);
     if (parts.every(p => p.length)) {
-      const merged = parts.length === 1 ? parts[0]! : clipping.union(parts[0]!, ...parts.slice(1));
+      const merged = clipping.union(parts[0]!, ...parts.slice(1));
       if (merged.length) return merged;
     }
   } catch {
     // Near-coincident edges can prevent the clipper from closing a ring.
   }
-  const ring = hull(moves.flat(2));
-  return [[[...ring, ring[0]!]]];
+  const outer = hull(moves.flatMap(m => m.outer));
+  return [[[...outer, outer[0]!]]];
 }
 
 export function bounds(points: Point[]) {

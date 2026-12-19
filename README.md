@@ -85,8 +85,10 @@ The envelope is a MultiPolygon of closed rings, exterior first and holes followi
 Straight sweeps are exact rectangles before rounding. Curves are conservative polygonal
 approximations. Chords span at most 0.1 m and 0.04 rad of turn. Each endpoint rectangle
 expands by the furthest corner radius times (1 - cos(half the turn)) before convex hulling.
-Coordinates snap to a nanometre grid for each move's union of chord hulls.
-If clipping a move or merging moves fails, the envelope uses the convex hull of all
+For each turn the envelope takes the convex hull of its chords and removes a polygon
+inscribed in the inner turning circle. This can include extra space near the ends of a turn.
+Coordinates snap to a nanometre grid. If clipping a move or merging moves fails,
+the envelope uses the convex hull of all
 unsnapped parts. This can fill gaps inside turns. Collision checks are independent.
 Clearances use the minimum Euclidean gap between the unsnapped
 chord prisms and each obstacle, so curved or sloping cases can understate separation.
