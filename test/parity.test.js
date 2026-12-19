@@ -75,3 +75,58 @@ test("service truck clears the interior gate with its rear and cannot stop short
   const dead = wall("dead-end", -10, 2.3, -6, 2.4);
   assert.equal(plan({ ...site, target: { ...p, y: -2.8 }, obstacles: [dead] }).ok, false);
 });
+
+test("wide drive enters the carport without shunting, tight twin meets the bend wall", () => {
+  const bay = { length: 6.3, width: 6.2, sideMargin: 0.3, endMargin: 0.245 };
+  const goal = { x: -8.65 + 1.355, y: -4.5, heading: Math.PI, direction: "nose-in", bayFit: bay };
+  const posts = [-11.8, -5.5].flatMap(x => [-7.6, -1.4].map(y =>
+    wall("post", x - 0.075, y - 0.075, x + 0.075, y + 0.075)));
+  const roof = wall("carport", -11.8, -7.6, -5.5, -1.4, 2.5);
+  const site = { ...drive, target: goal };
+  const wide = plan({ ...site, obstacles: [roof, ...posts] });
+  assert.ok(wide.ok);
+  assert.equal(wide.directionChanges, 0);
+  assert.ok(wide.envelope.length);
+  const bend = wall("bend-wall", -4.35, -9.3, -1.65, -9.25);
+  const tight = plan({ ...site, obstacles: [bend, { ...roof, bottomM: 2 }] });
+  assert.equal(tight.ok, false);
+  assert.deepEqual(tight.ids, ["bend-wall"]);
+});
+
+test("a buried patch below the sloping driveway leaves the path clear", () => {
+  const ground = [...strip(-20, -12, 0, 0), ...strip(-12, -2, 0, 2),
+    ...strip(-8.5, -8, 0.1, 0.69, -3.5, -3.1)];
+  assert.ok(plan({ ...drive, ground }).ok);
+});
+
+test("a callback step at 3 m already touches the front overhang", () => {
+  const ground = x => x >= 3 ? 0.2 : 0;
+  const p = { x: 0, y: 0, heading: 0 };
+  const result = plan({ start: p, target: { ...p, x: 6 }, profile: car, minFeatureWidth: 0.2, ground });
+  assert.equal(result.reason, "step");
+  assert.equal(result.poseCount, 0);
+});
+
+// Express the 40 mm strips as relief above the 20% reference plane.
+// This isolates the exposed 5 mm edge with a zero-clearance test profile.
+for (const [kind, z, h] of [["step", 0.701, 0.701], ["slope", 0.7015, 0.539]]) {
+  for (const tied of [false, true]) {
+    test(`exposed ${kind} strip between the wheels, tied supports ${tied}`, () => {
+      const heights = tied ? [0.02 - 5e-8, 0.02, 0.02 + 7.5e-8] : [0];
+      const layers = heights.flatMap(d => strip(-8.5, -8, z + d - 0.7, h + d - 0.8, -3.02, -2.98));
+      const ground = [...strip(-20, -2, 0, 0), ...layers];
+      const result = plan({ ...drive, profile: { ...profile, clearance: 0 }, ground });
+      assert.equal(result.ok, false);
+      assert.equal(result.obstruction.reason, kind === "step" ? "step" : "grade");
+    });
+  }
+}
+
+test("a steep approach is reported as grade before the axle climbs it", () => {
+  const ground = [...strip(-20, -12, 0, 0), ...strip(-12, -10, 0, 2 / 3), ...strip(-10, 0, 2 / 3, 2 / 3)];
+  const ramp = (x, y) => Math.max(0, Math.min(2, y + 12)) / 3;
+  for (const surface of [ground, ramp]) {
+    const result = plan({ ...drive, ground: surface, minFeatureWidth: 0.2, poseCap: 1 });
+    assert.equal(result.obstruction.reason, "grade");
+  }
+});

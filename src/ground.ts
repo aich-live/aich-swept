@@ -1,7 +1,7 @@
 // Split each wheel chord at mesh boundaries. Callback discontinuities
 // are estimated using local slopes on either side of a sample interval.
 import { chord, cross } from "./geometry.js";
-import { local, norm, type Point, type Pose } from "./motion.js";
+import { local, norm, cos, sin, type Point, type Pose } from "./motion.js";
 import type { Ground, Profile, Triangle } from "./site.js";
 
 function plane(t: Triangle) {
@@ -85,16 +85,14 @@ export function track(a: Pose, b: Pose, v: Profile, ground?: Ground, width = 0) 
   const ring = chord(a, b, v);
   const limit = high + v.clearance + 1e-8;
   if (typeof ground === "function") {
-    if (a === b) {
-      const [x, y] = local(a, v.wheelbase);
-      if (Math.abs(ground(x, y) - ground(a.x, a.y)) > v.maxGrade * v.wheelbase + 1e-8) return "grade";
-    }
-    if (raised(ground, ring, width, limit)) return "step";
+    const hit = raised(ground, ring, width, limit);
+    if (hit) return obstruction(ground, hit, a, v, Math.min(width / 8, 0.01));
   } else {
     for (const t of ground) {
       if (t.every(p => p[2] <= limit)) continue;
       const face = plane(t);
-      if (clip(t, ring).some(p => face.z(p) > limit)) return "step";
+      const hit = clip(t, ring).find(p => face.z(p) > limit);
+      if (hit) return obstruction((x, y) => face.z([x, y]), hit, a, v, 0.01);
     }
   }
   return { low, high };
@@ -154,9 +152,20 @@ function raised(height: Exclude<Ground, Triangle[]>, ring: Point[], width: numbe
     }
     const m = intervals(high - low, width);
     for (let j = 0; j <= m; j++) {
-      const z = height(x, low + (high - low) * j / m);
-      if (!Number.isFinite(z) || z > limit) return true;
+      const y = low + (high - low) * j / m;
+      const z = height(x, y);
+      if (!Number.isFinite(z) || z > limit) return [x, y] as Point;
     }
   }
-  return false;
+}
+
+// A step has a discontinuity on at least one side. A continuous incline
+// has matching one-sided slopes even before the first tyre reaches it.
+function obstruction(height: Exclude<Ground, Triangle[]>, [x, y]: Point, a: Pose, v: Profile, d: number) {
+  const dx = cos(a.heading) * d;
+  const dy = sin(a.heading) * d;
+  const z = height(x, y);
+  const left = z - height(x - dx, y - dy);
+  const right = height(x + dx, y + dy) - z;
+  return Math.abs(left - right) <= 1e-8 && Math.abs(left) > v.maxGrade * d + 1e-8 ? "grade" : "step";
 }

@@ -75,8 +75,9 @@ function progress(s: Prepared) {
   let fault: Fault = { reason: "turning radius", ids: [] };
   function record(p: Pose, error?: Fault, refine?: () => Fault) {
     const d = distance(p);
-    if (error && d < blocked) {
-      blocked = d;
+    const score = error ? d + axleRadius(s.profile) * Math.abs(wrap(p.heading - g.heading)) : Infinity;
+    if (error && score < blocked) {
+      blocked = score;
       fault = refine?.() ?? error;
     }
     if (!error && d < closest) {

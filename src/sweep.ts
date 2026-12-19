@@ -94,7 +94,9 @@ function envelope(s: Site, poses: Pose[], steer: number, rings: Point[][]) {
   const a = poses[0]!;
   const b = poses.at(-1)!;
   const v = s.profile;
-  const pad = s.collisionMargin ?? 0;
+  // Cover nanometre rounding at curved and oblique boundaries.
+  const rounding = steer || a.heading % (Math.PI / 2) ? 3e-9 : 0;
+  const pad = (s.collisionMargin ?? 0) + rounding;
   if (!steer) {
     rings.push(chord(a, b, v, pad));
     return;

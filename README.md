@@ -86,7 +86,8 @@ Clearances use the minimum Euclidean gap between the unsnapped
 chord prisms and each obstacle, so curved or sloping cases can understate separation.
 
 Failure reports the closest reachable sample (pose and closest), targetFree at the exact
-target, and the reason and IDs for the first contact on the trial whose last clear pose is nearest the target.
+target, and the reason and IDs for the first contact on the best blocked trial.
+Trials rank by distance at the last clear pose plus axle radius times absolute heading error.
 On budget exhaustion
 the reason is search cap and obstruction retains that trial when available. Turning radius
 is the fallback for exhausted motion choices without a measured obstruction.
@@ -106,8 +107,7 @@ bay search because analytic segments have continuous lengths and stopping uses p
   are unverified assumptions.
 
 The estimated rear axle radius is sqrt(kerbRadius² - wheelbase²) - trackWidth/2.
-Mirror width and rectangular corners
-can introduce discrepancies with measured turning circles.
+Mirror width and rectangular corners can introduce discrepancies with measured turning circles.
 
 [toyota]: https://media.toyota.co.uk/wp-content/uploads/sites/5/pdf/250327-Yaris-Tech-Specs.pdf
 [ford]: https://www.ford.co.uk/content/dam/guxeu/uk/documents/price-list/commercial-vehicles/PL-New_Transit_Custom-20_January_2023.pdf#page=52
@@ -116,8 +116,8 @@ can introduce discrepancies with measured turning circles.
 
 [Ministerial Regulation No. 41 (B.E. 2537), clauses 1–4][thai] repeals clause 5 of
 No. 7 (B.E. 2517). Clause 2 specifies the dimensions in thaiBays. Perpendicular bays
-(excluding one-way aisles) are 2.40 × 5.00 m, parallel or below 30° are 2.40 × 6.00 m and oblique above 30°
-are 2.40 × 5.50 m. The helper data assigns no category at exactly 30°.
+(excluding one-way aisles) are 2.40 × 5.00 m, parallel or below 30° are 2.40 × 6.00 m
+and oblique above 30° are 2.40 × 5.50 m. The helper data assigns no category at exactly 30°.
 Clause 4 gives 2.10 m general headroom. Exceptions, circulation requirements and local
 rules are outside the calculation.
 
