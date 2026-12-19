@@ -39,3 +39,22 @@ The first aich S4 run took 380.130 s. The batch timed out during the second run.
 
 Aich replay found zero sweep faults on all 12 library paths. Each S1 path had 318 chords,
 each S3 path 300 and each C3 path 103. All 12 passed directed entry and final bay fit.
+
+## Reproducing the library workload
+
+The fixtures in `bench/sites.js` port the seven synthetic plots from aich at `74cc0711`.
+They model the road, driveway triangles, parcel edges, walls, gate spans and directed bay
+directly. They omit the surrounding house model and the host's refusal prefix search.
+Times cover one inbound `plan` call, excluding replay and fingerprinting.
+
+After `npm ci` and `npm run build`, run `node bench/run.js` for three calls per site.
+Compare each median and the sum of medians on the same machine. The SHA-256 digest covers
+the JSON result including pose count, obstruction details, sampled poses and envelope.
+Successful paths also undergo chord checks with clearance readings, directed entry replay
+and a four-corner fit check.
+
+Profile separately with `node --cpu-prof --cpu-prof-name=route.cpuprofile bench/run.js S3`
+and run `node bench/profile.js route.cpuprofile`. Replace S3 with another site to profile it.
+The summary assigns each sample once. Terrain includes wheel and underbody work, collision
+includes obstacle checks, and GC measures collection time. Inlined arithmetic such as heading
+ranking may remain attributed to the caller.
