@@ -58,3 +58,39 @@ and run `node bench/profile.js route.cpuprofile`. Replace S3 with another site t
 The summary assigns each sample once. Terrain includes wheel and underbody work, collision
 includes obstacle checks, and GC measures collection time. Inlined arithmetic such as heading
 ranking may remain attributed to the caller.
+
+## Search performance for 0.2.0
+
+Linux x86_64, Node.js 22.23.3, same host, three sequential calls per site in table order.
+Sum of site medians improved 3.87×. Replay was outside the timer and was added to the
+runner after the baseline was captured. All three JSON fingerprints per site matched
+across versions. The three reached routes also passed replay with the 4952134 sweep.
+
+| Site | 4952134 ms | aeb3295 ms | Settled | Result in both builds |
+|---|---:|---:|---:|---|
+| S1 | 25611.47 | 7251.37 | 28448 | 28.067 m, 5 gear changes |
+| S2 | 330.41 | 87.90 | 380 | Body collision, wall2 |
+| S3 | 14567.01 | 3627.42 | 16800 | 36.246 m, 10 gear changes |
+| S4 | 156493.99 | 39865.85 | 166989 | Body collision, wall0 |
+| C1 | 51.26 | 28.28 | 23 | Body collision, post3 and post4 |
+| C2 | 51.18 | 16.25 | 23 | Headroom, beam5 |
+| C3 | 15.79 | 8.59 | 1 | 10.200 m, 0 gear changes |
+| Total | 197121.10 | 50885.66 | | |
+
+Separate S3 CPU profiles took 15.77 s and 4.28 s. The original profile identified
+repeated barycentric weight calculations, mesh splitting and plane setup as the main
+cost. The planner now prepares faces once per query and delays hulls until clipping
+or obstacle checks require them. Wheel support and obstacle checks remain the largest
+costs. A larger percentage can reflect a smaller total sample count.
+
+| S3 CPU samples | 4952134 | aeb3295 |
+|---|---:|---:|
+| Terrain | 76.05% | 51.29% |
+| Obstacle sweep | 8.16% | 16.81% |
+| Garbage collection | 9.01% | 10.81% |
+| Trial traversal | 2.54% | 8.52% |
+| Queue, ranking and expansion | 1.73% | 3.83% |
+| Analytic expansion | 0.39% | 1.49% |
+| Heuristic | 0.21% | 0.43% |
+| Receipt | 0.85% | 3.69% |
+| Other | 1.07% | 3.14% |
