@@ -1,0 +1,35 @@
+{
+  "name": "aich-swept",
+  "version": "0.1.0",
+  "description": "Vehicle swept paths and manoeuvre checks",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist",
+    "NOTICE",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "exports": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "prepack": "npm run build",
+    "test": "npx aich-numcheck lint src && npm run build && node --test",
+    "pretest": "tsc -p tsconfig.lint.json"
+  },
+  "dependencies": {
+    "@stdlib/math-base-special-atan2": "0.3.1",
+    "@stdlib/math-base-special-cos": "0.3.1",
+    "@stdlib/math-base-special-sin": "0.3.1",
+    "polygon-clipping": "0.15.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "aich-numcheck": "https://codeload.github.com/aich-live/aich-numcheck/tar.gz/6ff61e564baedd80a9ef9d4835f25afcac8b0ae1",
+    "typescript": "5.9.3"
+  }
+}
