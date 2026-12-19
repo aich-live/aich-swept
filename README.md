@@ -63,7 +63,7 @@ swept body on all sides for obstacles and envelope (default zero, 0.30 m for aic
 The parallel, perpendicular and angled helpers take a Bay with centre pose (heading along
 the aisle), width, length, profile and direction. The angled helper takes a second argument
 in radians. Each returns a polygon and a centred target with zero tolerances. The helper
-rotates the nose by another half turn for reverse entry. These exact-pose helpers do not enforce an entry edge.
+rotates the nose by another half turn for reverse entry. These helpers ignore entry edges.
 
 The solver tries straight-bend-straight travel and analytic expansion using
 [Reeds and Shepp (1990)](https://doi.org/10.2140/pjm.1990.145.367).
