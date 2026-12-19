@@ -9,7 +9,9 @@ function box(id, x, y, u, v, bottomM = 0, topM = 5) {
 }
 const start = { x: 0, y: 0, heading: 0 };
 const site = { start, target: { ...start, x: 6 }, profile: car, poseCap: 30 };
-const service = { ...van, width: 2.3, height: 3.5, length: 6.4, wheelbase: 4,
+// These enclosures were sized for the original synthetic 3.654 m axle radius.
+const confined = { ...site, profile: { ...car, trackWidth: 1.745 } };
+const service = { ...van, trackWidth: 2.3, width: 2.3, height: 3.5, length: 6.4, wheelbase: 4,
   rearOverhang: 1.1, frontOverhang: 1.3, kerbRadius: Math.sqrt(8.25 * 8.25 + 16) };
 
 function gate(width, height) {
@@ -68,8 +70,8 @@ test("minimum quarter turn follows annulus bounds and Toyota body radius", () =>
 });
 test("terrain and deterministic budget", () => {
   const ground = x => x * 0.4;
-  assert.equal(plan({ ...site, ground, poseCap: 1 }).obstruction.reason, "grade");
-  const step = plan({ ...site, ground: x => x >= 3 ? 0.2 : 0, poseCap: 1 });
+  assert.equal(plan({ ...site, ground, minFeatureWidth: 0.2, poseCap: 1 }).obstruction.reason, "grade");
+  const step = plan({ ...site, minFeatureWidth: 0.2, ground: x => x >= 4 ? 0.2 : 0, poseCap: 1 });
   assert.equal(step.obstruction.reason, "step");
   assert.equal(step.reason, "search cap");
   assert.equal(step.poseCount, 1);
@@ -96,13 +98,13 @@ test("reverse garage", () => {
       box("back", -2, -2, -1, 2)] }, 0);
 });
 test("confined three-point turn", () => {
-  timed("turn", { ...site, target: { ...start, heading: Math.PI, direction: "nose-in" },
+  timed("turn", { ...confined, target: { ...start, heading: Math.PI, direction: "nose-in" },
     obstacles: [box("north", -6, 5.25, 6, 6), box("south", -6, -6, 6, -5.25),
       box("east", 5.7, -6, 6, 6), box("west", -6, -6, -5.7, 6)] }, 2);
 });
 
 test("9.2 m enclosure needs additional shunting", () => {
-  const result = plan({ ...site, target: { ...start, heading: Math.PI, direction: "nose-in" },
+  const result = plan({ ...confined, target: { ...start, heading: Math.PI, direction: "nose-in" },
     obstacles: [box("north", -6, 4.6, 6, 5), box("south", -6, -5, 6, -4.6),
       box("east", 5.7, -5, 6, 5), box("west", -6, -5, -5.7, 5)] });
   assert.ok(result.ok);

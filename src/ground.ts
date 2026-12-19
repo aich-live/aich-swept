@@ -1,6 +1,6 @@
 // Split each wheel chord at mesh boundaries. Callback discontinuities
 // are estimated using local slopes on either side of a sample interval.
-import { cross } from "./geometry.js";
+import { chord, cross } from "./geometry.js";
 import { local, norm, type Point, type Pose } from "./motion.js";
 import type { Ground, Profile, Triangle } from "./site.js";
 
@@ -39,28 +39,35 @@ function mesh(triangles: Triangle[], p: Point, q: Point) {
   return [boundary(p), ...interior, boundary(q)];
 }
 
-function sample(height: Exclude<Ground, Triangle[]>, p: Point, q: Point) {
+function intervals(distance: number, width: number) {
+  const count = Math.max(1, Math.ceil(2 * distance / width));
+  if (count > 100000) throw new RangeError("feature width too small");
+  return count;
+}
+
+function sample(width: number, height: Exclude<Ground, Triangle[]>, p: Point, q: Point) {
   const at = (t: number) => height(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t);
-  const z = [0, 0.25, 0.5, 0.75, 1].map(at);
+  const count = Math.max(4, intervals(norm(q[0] - p[0], q[1] - p[1]), width));
+  const z = Array.from({ length: count + 1 }, (_, i) => at(i / count));
   const rises = z.slice(1).map((h, i) => h - z[i]!);
-  const typical = [...rises].sort((a, b) => a - b)[1]!;
+  const typical = [...rises].sort((a, b) => a - b)[Math.floor(count / 2)]!;
   return rises.map((rise, i) => {
     const jump = Math.abs(rise - typical) > 1e-7 && Math.abs(rise) > 3 * Math.abs(typical);
-    return { start: z[i]!, end: jump ? z[i]! + typical : z[i + 1]!, span: 0.25,
+    return { start: z[i]!, end: jump ? z[i]! + typical : z[i + 1]!, span: 1 / count,
       step: jump ? Math.abs(rise - typical) : 0, actual: z[i + 1]! };
   });
 }
 
-export function track(a: Pose, b: Pose, v: Profile, ground?: Ground) {
+export function track(a: Pose, b: Pose, v: Profile, ground?: Ground, width = 0) {
   if (!ground) return { low: 0, high: 0 };
   let low = Infinity;
   let high = -Infinity;
   for (const axle of [0, v.wheelbase]) {
-    for (const side of [-v.width / 2, v.width / 2]) {
+    for (const side of [-v.trackWidth / 2, v.trackWidth / 2]) {
       const p = local(a, axle, side);
       const q = local(b, axle, side);
       const distance = norm(q[0] - p[0], q[1] - p[1]);
-      const spans: Span[] = typeof ground === "function" ? sample(ground, p, q) : mesh(ground, p, q);
+      const spans: Span[] = typeof ground === "function" ? sample(width, ground, p, q) : mesh(ground, p, q);
       let previous: number | undefined;
       for (const span of spans) {
         const { start, end } = span;
@@ -75,6 +82,21 @@ export function track(a: Pose, b: Pose, v: Profile, ground?: Ground) {
       }
     }
   }
+  const ring = chord(a, b, v);
+  const limit = high + v.clearance + 1e-8;
+  if (typeof ground === "function") {
+    if (a === b) {
+      const [x, y] = local(a, v.wheelbase);
+      if (Math.abs(ground(x, y) - ground(a.x, a.y)) > v.maxGrade * v.wheelbase + 1e-8) return "grade";
+    }
+    if (raised(ground, ring, width, limit)) return "step";
+  } else {
+    for (const t of ground) {
+      if (t.every(p => p[2] <= limit)) continue;
+      const face = plane(t);
+      if (clip(t, ring).some(p => face.z(p) > limit)) return "step";
+    }
+  }
   return { low, high };
 }
 
@@ -84,4 +106,57 @@ interface Span {
   span: number;
   actual?: number;
   step?: number;
+}
+
+// A linear face reaches its maximum at a vertex of the clipped polygon.
+function clip(t: Triangle, ring: Point[]) {
+  let points = t.map(([x, y]): Point => [x, y]);
+  let a = ring.at(-1)!;
+  for (const b of ring) {
+    if (!points.length) break;
+    const next: Point[] = [];
+    let p = points.at(-1)!;
+    let d = cross(a, b, p);
+    for (const q of points) {
+      const e = cross(a, b, q);
+      if ((d < 0) !== (e < 0)) {
+        const f = d / (d - e);
+        next.push([p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])]);
+      }
+      if (e >= 0) next.push(q);
+      p = q;
+      d = e;
+    }
+    a = b;
+    points = next;
+  }
+  return points;
+}
+
+// Scan the convex swept footprint, including both ends of every section.
+function raised(height: Exclude<Ground, Triangle[]>, ring: Point[], width: number, limit: number) {
+  const xs = ring.map(p => p[0]);
+  const left = Math.min(...xs);
+  const span = Math.max(...xs) - left;
+  const n = intervals(span, width);
+  for (let i = 0; i <= n; i++) {
+    const x = left + span * i / n;
+    let low = Infinity;
+    let high = -Infinity;
+    let a = ring.at(-1)!;
+    for (const b of ring) {
+      if (a[0] !== b[0] && (a[0] - x) * (b[0] - x) <= 0) {
+        const y = a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
+        low = Math.min(low, y);
+        high = Math.max(high, y);
+      }
+      a = b;
+    }
+    const m = intervals(high - low, width);
+    for (let j = 0; j <= m; j++) {
+      const z = height(x, low + (high - low) * j / m);
+      if (!Number.isFinite(z) || z > limit) return true;
+    }
+  }
+  return false;
 }

@@ -1,9 +1,9 @@
 // Weighted Hybrid A* with stable insertion order for equal priorities.
 // The budget counts settled cells, including the root.
-import { norm, wrap, type Move, type Pose } from "./motion.js";
+import { advance, norm, wrap, relative, cos, sin, type Move, type Pose } from "./motion.js";
 import { axleRadius, type Site } from "./site.js";
 import { direct, lengthOf, reedsShepp } from "./reeds.js";
-import { check, receipt, samples, type Fault } from "./sweep.js";
+import { check, prepare, type Prepared, receipt, samples, type Fault } from "./sweep.js";
 
 interface Node {
   pose: Pose;
@@ -12,7 +12,6 @@ interface Node {
   cost: number;
   rank: number;
   order: number;
-  analytic: Move[];
 }
 const earlier = (a: Node, b: Node) => a.rank < b.rank || (a.rank === b.rank && a.order < b.order);
 function push(q: Node[], n: Node) {
@@ -51,7 +50,21 @@ function key(p: Pose, gear: number) {
   return [Math.round(p.x * 5), Math.round(p.y * 5), (bin % 72 + 72) % 72, gear].join("/");
 }
 
-function progress(s: Site) {
+function fits(s: Site, p: Pose) {
+  const g = s.target;
+  const bay = g.bayFit!;
+  const v = s.profile;
+  const offset = v.length / 2 - v.rearOverhang;
+  const q = relative(g, p);
+  const c = cos(q.heading);
+  const t = sin(q.heading);
+  const half = v.width / 2 + bay.sideMargin;
+  const end = v.length / 2 + bay.endMargin;
+  return Math.abs(q.x + offset * (c - 1)) + end * Math.abs(c) + half * Math.abs(t) <= bay.length / 2 + 1e-9 &&
+    Math.abs(q.y + offset * t) + end * Math.abs(t) + half * Math.abs(c) <= bay.width / 2 + 1e-9;
+}
+
+function progress(s: Prepared) {
   const g = s.target;
   const distance = (p: Pose) => norm(p.x - g.x, p.y - g.y);
   const gear = g.direction === "reverse-in" ? -1 : g.direction ? 1 : 0;
@@ -60,11 +73,11 @@ function progress(s: Site) {
   let pose = s.start;
   let blocked = Infinity;
   let fault: Fault = { reason: "turning radius", ids: [] };
-  function record(p: Pose, error?: Fault) {
+  function record(p: Pose, error?: Fault, refine?: () => Fault) {
     const d = distance(p);
     if (error && d < blocked) {
       blocked = d;
-      fault = error;
+      fault = refine?.() ?? error;
     }
     if (!error && d < closest) {
       closest = d;
@@ -72,7 +85,9 @@ function progress(s: Site) {
     }
   }
   function reached(p: Pose, direction: number) {
-    return (!gear || gear === direction) && distance(p) <= (g.positionTolerance ?? 0.05) + 1e-8 &&
+    if (gear && gear !== direction) return false;
+    if (g.bayFit) return fits(s, p);
+    return distance(p) <= (g.positionTolerance ?? 0.05) + 1e-8 &&
       Math.abs(wrap(p.heading - g.heading)) <= (g.headingTolerance ?? 0.02) + 1e-8;
   }
   function fail(poseCount: number, capped = false) {
@@ -84,12 +99,27 @@ function progress(s: Site) {
 }
 type Progress = ReturnType<typeof progress>;
 
-function attempt(s: Site, n: Node, moves: Move[], state: Progress, radius: number) {
+function firstContact(s: Prepared, p: Pose, move: Move, radius: number, error: Fault) {
+  let lo = 0;
+  let hi = move.distance;
+  for (let i = 0; i < 20; i++) {
+    const distance = (lo + hi) / 2;
+    const end = advance(p, { steer: move.steer, distance }, radius);
+    const fault = check(s, p, end);
+    if (fault) {
+      hi = distance;
+      error = fault;
+    } else lo = distance;
+  }
+  return error;
+}
+
+function attempt(s: Prepared, n: Node, moves: Move[], state: Progress, radius: number) {
   let p = n.pose;
-  for (const { pose, move, index } of samples(p, moves, radius)) {
+  for (const { pose, move, index, delta } of samples(p, moves, radius)) {
     const error = check(s, p, pose);
     if (error) {
-      state.record(pose, error);
+      state.record(p, error, () => firstContact(s, p, { steer: move.steer, distance: delta }, radius, error));
       return {};
     }
     p = pose;
@@ -103,22 +133,27 @@ function attempt(s: Site, n: Node, moves: Move[], state: Progress, radius: numbe
 
 const primitives = [0.5, -0.5].flatMap(distance => [0, -1, 1].map(steer => ({ steer, distance })));
 
-function expand(s: Site, n: Node, state: Progress, r: number) {
-  if (!n.parent || state.distance(n.pose) < 3 * r) {
+function expand(s: Prepared, n: Node, state: Progress, r: number, count: number) {
+  if (count <= 30 || (count % 32 === 0 && state.distance(n.pose) < 3 * r)) {
     const bend = direct(n.pose, s.target, r, state.gear || 1);
-    for (const moves of [bend, n.analytic]) {
+    for (const moves of [bend, reedsShepp(n.pose, s.target, r, state.gear)]) {
       const result = attempt(s, n, moves, state, r);
       if (result.path) return result.path;
     }
   }
 }
 
-function validate(s: Site) {
+function validate(s: Prepared) {
   const v = s.profile;
   const g = s.target;
-  const positive = [v.length, v.width, v.height, v.wheelbase, axleRadius(v)];
-  const limits = [v.rearOverhang, v.frontOverhang, v.clearance, v.maxStep, v.maxGrade,
+  const positive = [v.length, v.width, v.height, v.wheelbase, v.trackWidth, axleRadius(v)];
+  const limits = [s.collisionMargin ?? 0, v.rearOverhang, v.frontOverhang, v.clearance, v.maxStep, v.maxGrade,
     g.positionTolerance ?? 0, g.headingTolerance ?? 0];
+  if (typeof s.ground === "function") positive.push(s.minFeatureWidth ?? 0);
+  if (g.bayFit) {
+    positive.push(g.bayFit.width, g.bayFit.length);
+    limits.push(g.bayFit.sideMargin, g.bayFit.endMargin);
+  }
   if (!positive.every(x => Number.isFinite(x) && x > 0) || !limits.every(x => Number.isFinite(x) && x >= 0)
     || Math.abs(v.length - v.wheelbase - v.frontOverhang - v.rearOverhang) > 1e-8
     || v.clearance >= v.height) throw new RangeError("vehicle or tolerances");
@@ -130,7 +165,8 @@ function validate(s: Site) {
   }
 }
 
-export function plan(s: Site) {
+export function plan(input: Site) {
+  const s = prepare(input);
   validate(s);
   const state = progress(s);
   const r = axleRadius(s.profile);
@@ -140,8 +176,7 @@ export function plan(s: Site) {
     return state.fail(0);
   }
   if (state.reached(s.start, 0)) return receipt(s, [], 0);
-  const queue: Node[] = [{ pose: s.start, cost: 0, order: 0, rank: 0, move: { steer: 0, distance: 0 },
-    analytic: reedsShepp(s.start, s.target, r, state.gear) }];
+  const queue: Node[] = [{ pose: s.start, cost: 0, order: 0, rank: 0, move: { steer: 0, distance: 0 } }];
   const best = new Map<string, number>();
   const closed = new Set<string>();
   let order = 0;
@@ -151,7 +186,7 @@ export function plan(s: Site) {
     if (closed.has(code) || n.cost > (best.get(code) ?? Infinity)) continue;
     if (closed.size >= (s.poseCap ?? 200000)) return state.fail(closed.size, true);
     closed.add(code);
-    const path = expand(s, n, state, r);
+    const path = expand(s, n, state, r, closed.size);
     if (path) return receipt(s, path, closed.size);
     for (const move of primitives) {
       const step = attempt(s, n, [move], state, r);
@@ -161,9 +196,11 @@ export function plan(s: Site) {
       const cost = n.cost + 0.5 + (n.move.distance * move.distance < 0 ? 3 : 0);
       if (closed.has(k) || cost >= (best.get(k) ?? Infinity)) continue;
       best.set(k, cost);
-      const analytic = reedsShepp(step.end, s.target, r, state.gear);
-      push(queue, { pose: step.end, parent: n, move, cost, analytic, order: ++order,
-        rank: cost + 2 * lengthOf(analytic) });
+      const angle = Math.abs(wrap(step.end.heading - s.target.heading));
+      const estimate = closed.size <= 30 ? lengthOf(reedsShepp(step.end, s.target, r, state.gear)) :
+        Math.max(state.distance(step.end), r * angle);
+      push(queue, { pose: step.end, parent: n, move, cost, order: ++order,
+        rank: cost + 2 * estimate });
     }
   }
   return state.fail(closed.size);

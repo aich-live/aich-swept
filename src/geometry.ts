@@ -1,7 +1,7 @@
 // Convex chord enclosures and Euclidean separation for simple rings.
 // Arc sagitta bounds the deviation of every moving body point.
 import clipping from "polygon-clipping";
-import { local, cos, norm, type Pose, type Point } from "./motion.js";
+import { sin, cos, norm, type Pose, type Point } from "./motion.js";
 import { axleRadius, type Profile } from "./site.js";
 
 export function cross(a: Point, b: Point, p: Point) {
@@ -15,13 +15,22 @@ function chain(points: Point[]) {
   }
   return out.slice(0, -1);
 }
-export function chord(a: Pose, b: Pose, v: Profile) {
+export function chord(a: Pose, b: Pose, v: Profile, padding = 0) {
   const front = v.length - v.rearOverhang;
-  const reach = norm(Math.max(front, v.rearOverhang), axleRadius(v) + v.width / 2);
-  const margin = reach * (1 - cos((a.heading - b.heading) / 2));
+  const reach = norm(Math.max(front, v.rearOverhang) + padding,
+    axleRadius(v) + v.width / 2 + padding);
+  const margin = padding + reach * (1 - cos((a.heading - b.heading) / 2));
   const w = v.width / 2 + margin;
-  const corners = [a, b].flatMap(p => [-v.rearOverhang - margin, front + margin]
-    .flatMap(x => [local(p, x, w), local(p, x, -w)]));
+  const corners: Point[] = [];
+  for (const p of [a, b]) {
+    const c = cos(p.heading);
+    const s = sin(p.heading);
+    for (const x of [-v.rearOverhang - margin, front + margin]) {
+      const u = p.x + x * c;
+      const y = p.y + x * s;
+      corners.push([u - w * s, y + w * c], [u + w * s, y - w * c]);
+    }
+  }
   corners.sort(([x, y], [u, z]) => x - u || y - z);
   return [...chain(corners), ...chain(corners.reverse())];
 }
@@ -64,15 +73,25 @@ export function gap(r: Point[], s: Point[]) {
 
 export function union(rings: Point[][]) {
   const snap = (x: number) => Math.round(x * 1e9) / 1e9;
-  let parts = rings.map(r => [r.map(([x, y]): Point => [snap(x), snap(y)])]);
-  let merged = parts.map(p => [p]);
-  while (merged.length > 1) {
-    const next = [];
-    for (let i = 0; i < merged.length; i += 2) {
-      const right = merged[i + 1];
-      next.push(right ? clipping.union(merged[i]!, right) : merged[i]!);
-    }
-    merged = next;
+  const parts = rings.map(r => [r.map(([x, y]): Point => [snap(x), snap(y)])]);
+  return clipping.union(parts[0]!, ...parts.slice(1));
+}
+
+export function bounds(points: Point[]) {
+  let left = Infinity;
+  let right = -Infinity;
+  let bottom = Infinity;
+  let top = -Infinity;
+  for (const [x, y] of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    bottom = Math.min(bottom, y);
+    top = Math.max(top, y);
   }
-  return clipping.union(merged[0]!);
+  return { left, right, bottom, top };
+}
+
+export function separate(a: ReturnType<typeof bounds>, b: ReturnType<typeof bounds>) {
+  return a.left > b.right + 1e-9 || b.left > a.right + 1e-9 ||
+    a.bottom > b.top + 1e-9 || b.bottom > a.top + 1e-9;
 }
