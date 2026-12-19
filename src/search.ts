@@ -8,6 +8,7 @@ import { check, prepare, type Prepared, receipt, samples, type Fault } from "./s
 interface Node {
   pose: Pose;
   parent?: Node;
+  entered: boolean;
   move: Move;
   cost: number;
   rank: number;
@@ -45,9 +46,9 @@ function trace(n: Node, suffix: Move[]) {
   }
   return moves.reverse().concat(suffix);
 }
-function key(p: Pose, gear: number) {
+function key(p: Pose, gear: number, entered: boolean) {
   const bin = Math.round(p.heading * 36 / Math.PI);
-  return [Math.round(p.x * 5), Math.round(p.y * 5), (bin % 72 + 72) % 72, gear].join("/");
+  return [Math.round(p.x * 5), Math.round(p.y * 5), (bin % 72 + 72) % 72, gear, +entered].join("/");
 }
 
 function fits(s: Site, p: Pose) {
@@ -62,6 +63,23 @@ function fits(s: Site, p: Pose) {
   const end = v.length / 2 + bay.endMargin;
   return Math.abs(q.x + offset * (c - 1)) + end * Math.abs(c) + half * Math.abs(t) <= bay.length / 2 + 1e-9 &&
     Math.abs(q.y + offset * t) + end * Math.abs(t) + half * Math.abs(c) <= bay.width / 2 + 1e-9;
+}
+
+// A directed bay is entered when the axle crosses its near short edge
+// in the prescribed gear. Leaving the rectangle cancels that entry.
+function entry(s: Site, a: Pose, b: Pose, inside: boolean, gear: number, direction: number) {
+  const g = s.target;
+  const bay = g.bayFit;
+  if (!bay || !gear) return false;
+  const offset = s.profile.length / 2 - s.profile.rearOverhang;
+  const q = relative(g, b);
+  if (Math.abs(q.x - offset) > bay.length / 2 || Math.abs(q.y) > bay.width / 2) return false;
+  if (inside || direction !== gear) return inside;
+  const p = relative(g, a);
+  const edge = offset - gear * bay.length / 2;
+  if ((p.x - edge) * gear > 0 || p.x === q.x) return false;
+  const t = (edge - p.x) / (q.x - p.x);
+  return Math.abs(p.y + t * (q.y - p.y)) <= bay.width / 2;
 }
 
 function progress(s: Prepared) {
@@ -85,9 +103,9 @@ function progress(s: Prepared) {
       pose = p;
     }
   }
-  function reached(p: Pose, direction: number) {
+  function reached(p: Pose, direction: number, entered = false) {
     if (gear && gear !== direction) return false;
-    if (g.bayFit) return fits(s, p);
+    if (g.bayFit) return (!gear || entered) && fits(s, p);
     return distance(p) <= (g.positionTolerance ?? 0.05) + 1e-8 &&
       Math.abs(wrap(p.heading - g.heading)) <= (g.headingTolerance ?? 0.02) + 1e-8;
   }
@@ -117,19 +135,22 @@ function firstContact(s: Prepared, p: Pose, move: Move, radius: number, error: F
 
 function attempt(s: Prepared, n: Node, moves: Move[], state: Progress, radius: number) {
   let p = n.pose;
+  let entered = n.entered;
   for (const { pose, move, index, delta } of samples(p, moves, radius)) {
     const error = check(s, p, pose);
     if (error) {
       state.record(p, error, () => firstContact(s, p, { steer: move.steer, distance: delta }, radius, error));
       return {};
     }
+    const direction = Math.sign(move.distance);
+    entered = entry(s, p, pose, entered, state.gear, direction);
     p = pose;
     state.record(p);
-    if (state.reached(p, Math.sign(move.distance))) {
+    if (state.reached(p, direction, entered)) {
       return { path: trace(n, [...moves.slice(0, index), move]) };
     }
   }
-  return { end: p };
+  return { end: p, entered };
 }
 
 const primitives = [0.5, -0.5].flatMap(distance => [0, -1, 1].map(steer => ({ steer, distance })));
@@ -177,13 +198,14 @@ export function plan(input: Site) {
     return state.fail(0);
   }
   if (state.reached(s.start, 0)) return receipt(s, [], 0);
-  const queue: Node[] = [{ pose: s.start, cost: 0, order: 0, rank: 0, move: { steer: 0, distance: 0 } }];
+  const queue: Node[] = [{ pose: s.start, entered: false, cost: 0, order: 0, rank: 0,
+    move: { steer: 0, distance: 0 } }];
   const best = new Map<string, number>();
   const closed = new Set<string>();
   let order = 0;
   while (queue.length) {
     const n = pop(queue);
-    const code = key(n.pose, Math.sign(n.move.distance));
+    const code = key(n.pose, Math.sign(n.move.distance), n.entered);
     if (closed.has(code) || n.cost > (best.get(code) ?? Infinity)) continue;
     if (closed.size >= (s.poseCap ?? 200000)) return state.fail(closed.size, true);
     closed.add(code);
@@ -193,14 +215,14 @@ export function plan(input: Site) {
       const step = attempt(s, n, [move], state, r);
       if (step.path) return receipt(s, step.path, closed.size);
       if (!step.end) continue;
-      const k = key(step.end, Math.sign(move.distance));
+      const k = key(step.end, Math.sign(move.distance), step.entered);
       const cost = n.cost + 0.5 + (n.move.distance * move.distance < 0 ? 3 : 0);
       if (closed.has(k) || cost >= (best.get(k) ?? Infinity)) continue;
       best.set(k, cost);
       const angle = Math.abs(wrap(step.end.heading - s.target.heading));
       const estimate = closed.size <= 30 ? lengthOf(reedsShepp(step.end, s.target, r, state.gear)) :
         Math.max(state.distance(step.end), r * angle);
-      push(queue, { pose: step.end, parent: n, move, cost, order: ++order,
+      push(queue, { pose: step.end, entered: step.entered, parent: n, move, cost, order: ++order,
         rank: cost + 2 * estimate });
     }
   }

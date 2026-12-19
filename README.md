@@ -54,14 +54,16 @@ A target accepts either final gear unless direction is nose-in (forward) or reve
 Default position and heading tolerances are 0.05 m and 0.02 rad. Numerical slack is 1e-8.
 Alternatively, target.bayFit replaces both tolerances with a rectangle centred on the body
 at the target pose and aligned to the target heading. Supply length, width, sideMargin and
-endMargin in metres. All four padded body corners must fit (1e-9 m slack). Gear still applies.
+endMargin in metres. All four padded body corners must fit (1e-9 m slack). With direction set,
+the rear axle must enter across the approach end in that gear and remain inside until the stop.
+The approach end lies behind the target for nose-in and ahead of it for reverse-in.
 For aich's 4.91 × 1.87 m car, use `{ length: 5.5, width: 2.6, endMargin: 0.245, sideMargin: 0.3 }`
 to require a 5.40 × 2.47 m parking box. Site collisionMargin independently expands the
 swept body on all sides for obstacles and envelope (default zero, 0.30 m for aich).
 The parallel, perpendicular and angled helpers take a Bay with centre pose (heading along
 the aisle), width, length, profile and direction. The angled helper takes a second argument
 in radians. Each returns a polygon and a centred target with zero tolerances. The helper
-rotates the nose by another half turn for reverse entry. No entry edge is enforced.
+rotates the nose by another half turn for reverse entry. These exact-pose helpers do not enforce an entry edge.
 
 The solver tries straight-bend-straight travel and analytic expansion using
 [Reeds and Shepp (1990)](https://doi.org/10.2140/pjm.1990.145.367).
@@ -70,7 +72,7 @@ CCSCC words. For the first 30 settlements Hybrid A* estimates remaining travel b
 Reeds–Shepp distance. Later it uses the larger of straight-line distance and turning radius
 times heading error. Priority adds twice the estimate to travel and 3 m per gear change.
 After the initial trials, every 32nd settlement within three radii tries an analytic finish.
-Cells distinguish gear, 72 headings and 0.2 m position bins. Moves are 0.5 m.
+Cells distinguish bay entry, gear, 72 headings and 0.2 m position bins. Moves are 0.5 m.
 Equal priorities retain insertion order. The default poseCap is 200000 settled cells.
 Analytic trials and interpolation samples do not consume extra cells.
 

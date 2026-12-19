@@ -130,3 +130,12 @@ test("a steep approach is reported as grade before the axle climbs it", () => {
     assert.equal(result.obstruction.reason, "grade");
   }
 });
+
+test("a directed bay requires entry through its approach edge", () => {
+  const inside = { ...start, y: -9 };
+  const result = plan({ ...drive, start: inside, poseCap: 1 });
+  assert.equal(result.ok, false);
+  const reverse = { ...target, direction: "reverse-in" };
+  const approach = { ...start, y: -3 };
+  assert.ok(plan({ ...drive, start: approach, target: reverse }).ok);
+});
