@@ -121,3 +121,11 @@ test("mesh step on a sample boundary", () => {
   assert.equal(result.obstruction.reason, "step");
   assert.ok(result.closest >= 5 - 1e-8);
 });
+
+test("a drained queue reports the blocked target separately from local contacts", () => {
+  const obstacles = [box("front", 3.4, -5, 3.5, 5), box("rear", -1, -5, -0.7, 5),
+    box("north", 8, -5, 9, 5)];
+  const result = plan({ ...site, obstacles });
+  assert.equal(result.termination, "search exhausted");
+  assert.deepEqual(result.targetObstruction, { reason: "body collision", ids: ["north"] });
+});

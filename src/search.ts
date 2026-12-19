@@ -109,9 +109,10 @@ function progress(s: Prepared) {
     return distance(p) <= (g.positionTolerance ?? 0.05) + 1e-8 &&
       Math.abs(wrap(p.heading - g.heading)) <= (g.headingTolerance ?? 0.02) + 1e-8;
   }
-  function fail(poseCount: number, capped = false) {
-    const reason = capped ? "search cap" as const : fault.reason;
+  function fail(poseCount: number, termination: "start blocked" | "search cap" | "search exhausted") {
+    const reason = termination === "search cap" ? termination : fault.reason;
     return { ok: false as const, poseCount, pose, closest, targetFree: !targetFault,
+      termination, targetObstruction: targetFault,
       reason, ids: fault.ids, obstruction: blocked < Infinity ? fault : undefined };
   }
   return { distance, gear, record, reached, fail };
@@ -195,7 +196,7 @@ export function plan(input: Site) {
   const initial = check(s, s.start, s.start);
   if (initial) {
     state.record(s.start, initial);
-    return state.fail(0);
+    return state.fail(0, "start blocked");
   }
   if (state.reached(s.start, 0)) return receipt(s, [], 0);
   const queue: Node[] = [{ pose: s.start, entered: false, cost: 0, order: 0, rank: 0,
@@ -207,7 +208,7 @@ export function plan(input: Site) {
     const n = pop(queue);
     const code = key(n.pose, Math.sign(n.move.distance), n.entered);
     if (closed.has(code) || n.cost > (best.get(code) ?? Infinity)) continue;
-    if (closed.size >= (s.poseCap ?? 200000)) return state.fail(closed.size, true);
+    if (closed.size >= (s.poseCap ?? 200000)) return state.fail(closed.size, "search cap");
     closed.add(code);
     const path = expand(s, n, state, r, closed.size);
     if (path) return receipt(s, path, closed.size);
@@ -226,5 +227,5 @@ export function plan(input: Site) {
         rank: cost + 2 * estimate });
     }
   }
-  return state.fail(closed.size);
+  return state.fail(closed.size, "search exhausted");
 }

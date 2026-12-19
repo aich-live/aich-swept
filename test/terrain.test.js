@@ -53,3 +53,31 @@ test("feature-width sampling also catches ribs shorter than body clearance", () 
     assert.equal(result.obstruction.reason, "step");
   }
 });
+
+test("the body follows steady pitch and roll up to the grade limit", () => {
+  for (const grade of [0.165, 0.25, -0.25]) {
+    const ground = (x, y) => grade * x + 0.1 * y;
+    assert.ok(plan({ ...site, ground, minFeatureWidth: 0.5 }).ok);
+  }
+});
+
+test("front and rear overhangs block at abrupt ramp transitions", () => {
+  for (const direction of [1, -1]) {
+    const target = { ...start, x: 6 * direction };
+    const ground = x => Math.max(0, direction * x - 3) * (direction > 0 ? 0.2 : 0.25);
+    const result = plan({ ...site, target, ground, minFeatureWidth: 0.5 });
+    assert.equal(result.obstruction?.reason, "step");
+  }
+});
+
+test("forward descent of a 14% ramp with metre-long half-grade transitions", () => {
+  const profile = { ...car, length: 4.91, width: 1.87, wheelbase: 2.8, trackWidth: 1.87,
+    frontOverhang: 1.01, rearOverhang: 1.1, clearance: 0.15, maxStep: 0 };
+  const start = { x: -3, y: -4, heading: -Math.PI / 2 };
+  const heights = [[-19, 0], [-11, 0], [-10, 0.07], [-5, 0.77], [-4, 0.84], [15, 0.84]];
+  const ground = heights.slice(1).flatMap(([y, z], i) => {
+    const [a, h] = heights[i];
+    return [[[-16, a, h], [14, a, h], [-16, y, z]], [[14, a, h], [14, y, z], [-16, y, z]]];
+  });
+  assert.ok(plan({ ...site, start, target: { ...start, y: -10.5 }, profile, ground }).ok);
+});

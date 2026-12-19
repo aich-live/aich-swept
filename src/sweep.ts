@@ -2,7 +2,7 @@
 // Obstacle heights are absolute, headroom is relative to the ground.
 import { bounds, separate, chord, gap, union } from "./geometry.js";
 import { track } from "./ground.js";
-import { advance, local, cos, type Move, type Point, type Pose } from "./motion.js";
+import { advance, type Move, type Point, type Pose } from "./motion.js";
 import { axleRadius, type Site } from "./site.js";
 import { lengthOf } from "./reeds.js";
 
@@ -65,7 +65,7 @@ export function receipt(s: Prepared, moves: Move[], poseCount: number) {
   const gearChanges: number[] = [];
   const minima = (s.obstacles ?? []).map(() => Infinity);
   const readings: Readings = { minima };
-  const rings: Point[][] = [];
+  const rings: Point[][][] = [];
   let from = 0;
   let gear = 0;
   for (const { pose, move, index } of samples(s.start, moves, axleRadius(s.profile))) {
@@ -74,56 +74,25 @@ export function receipt(s: Prepared, moves: Move[], poseCount: number) {
     check(s, poses.at(-1)!, pose, readings);
     poses.push(pose);
     if (move === moves[index]) {
-      envelope(s, poses.slice(from), move.steer, rings);
+      rings.push(envelope(s, poses.slice(from), move.steer));
       from = poses.length - 1;
     }
   }
   if (!moves.length) {
     check(s, s.start, s.start, readings);
-    rings.push(chord(s.start, s.start, s.profile, s.collisionMargin));
+    rings.push([chord(s.start, s.start, s.profile, s.collisionMargin)]);
   }
   const clearances = minima.map((distance, i) => ({ id: s.obstacles![i]!.id, distance }));
   return { ok: true as const, poseCount, poses, moves, length: lengthOf(moves), gearChanges,
     directionChanges: gearChanges.length, envelope: union(rings), clearances };
 }
 
-// In each quadrant around the turn centre the box intersects each circle
-// in a single interval. Rotating that interval sweeps its endpoint copies
-// plus the arc of any one point in it. A diagonal supplies one per radius.
-function envelope(s: Site, poses: Pose[], steer: number, rings: Point[][]) {
+// Use the same conservative chord bounds as collision checks. A straight
+// move needs only one rectangle, regardless of its sample count.
+function envelope(s: Site, poses: Pose[], steer: number) {
   const a = poses[0]!;
-  const b = poses.at(-1)!;
-  const v = s.profile;
-  // Cover nanometre rounding at curved and oblique boundaries.
   const rounding = steer || a.heading % (Math.PI / 2) ? 3e-9 : 0;
   const pad = (s.collisionMargin ?? 0) + rounding;
-  if (!steer) {
-    rings.push(chord(a, b, v, pad));
-    return;
-  }
-  rings.push(chord(a, a, v, pad), chord(b, b, v, pad));
-  const r = axleRadius(v);
-  const w = v.width / 2 + pad;
-  for (const x of [v.length - v.rearOverhang + pad, -v.rearOverhang - pad]) {
-    sector(poses, steer, r, x, w, rings);
-    if (w > r) sector(poses, steer, r, x, -w, rings);
-  }
-}
-
-function sector(poses: Pose[], steer: number, r: number, x: number, w: number, rings: Point[][]) {
-  const a = poses[0]!;
-  const b = poses.at(-1)!;
-  const inner = poses.map(p => local(p, 0, steer * Math.min(Math.abs(w), r)));
-  const outer: Point[] = [local(a, x, -steer * w)];
-  // Tangent intersections enclose the outer arc. Inner chords cut inward.
-  for (let i = 1; i < poses.length; i++) {
-    const p = poses[i - 1]!;
-    const q = poses[i]!;
-    const scale = 1 / cos((q.heading - p.heading) / 2);
-    const [u, y] = local(p, 0, steer * r);
-    const heading = (p.heading + q.heading) / 2;
-    outer.push(local({ x: u, y, heading }, x * scale, -steer * (w + r) * scale));
-  }
-  outer.push(local(b, x, -steer * w));
-  rings.push(outer.concat(inner.reverse()));
+  if (!steer) return [chord(a, poses.at(-1)!, s.profile, pad)];
+  return poses.slice(1).map((b, i) => chord(poses[i]!, b, s.profile, pad));
 }

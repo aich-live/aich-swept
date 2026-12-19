@@ -10,6 +10,8 @@ const start = { x: -3, y: -15.81, heading: Math.PI / 2 };
 const bayFit = { length: 5.5, width: 2.6, sideMargin: 0.3, endMargin: 0.245 };
 const target = { ...start, y: -8.605, direction: "nose-in", bayFit };
 const drive = { profile, start, target, collisionMargin: 0.3, poseCap: 10 };
+// At the foot of a 20% incline the 1.1 m rear overhang needs 220 mm.
+const rampDrive = { ...drive, profile: { ...profile, clearance: 0.22 } };
 
 function wall(id, x, y, u, v, bottomM = 0) {
   return { id, bottomM, topM: 6, kind: "wall", polygon: [[x, y], [u, y], [u, v], [x, v]] };
@@ -30,7 +32,8 @@ test("B85 primitives are reversible", () => {
 for (const rise of [0, 2]) {
   test(`straight bay accepts a stop between primitive endpoints, rise ${rise} m`, () => {
     const ground = [...strip(-20, -12, 0, 0), ...strip(-12, -2, 0, rise)];
-    const result = plan({ ...drive, ground });
+    if (rise) assert.equal(plan({ ...drive, ground }).obstruction?.reason, "step");
+    const result = plan({ ...(rise ? rampDrive : drive), ground });
     assert.ok(result.ok);
     assert.ok(Math.abs(result.poses.at(-1).y + 8.605) <= 0.05);
   });
@@ -96,7 +99,8 @@ test("wide drive enters the carport without shunting, tight twin meets the bend 
 test("a buried patch below the sloping driveway leaves the path clear", () => {
   const ground = [...strip(-20, -12, 0, 0), ...strip(-12, -2, 0, 2),
     ...strip(-8.5, -8, 0.1, 0.69, -3.5, -3.1)];
-  assert.ok(plan({ ...drive, ground }).ok);
+  assert.equal(plan({ ...drive, ground }).obstruction?.reason, "step");
+  assert.ok(plan({ ...rampDrive, ground }).ok);
 });
 
 test("a callback step at 3 m already touches the front overhang", () => {

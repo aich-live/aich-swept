@@ -47,8 +47,11 @@ terrain feature. Wheel samples and footprint scan lines are spaced at most half 
 apart. An isolated rise much larger than the local trend is treated as a step. Very small
 widths can be expensive. Calls requiring over 100000 subdivisions per axis are refused.
 Triangle heights are checked at vertices of each face clipped to the swept body hull.
-Terrain above the highest wheel plus clearance blocks the body. Both axles use trackWidth.
-The model omits pitch, roll, suspension, steering rate and tyre slip.
+At each chord endpoint a least-squares plane through the four wheel heights models pitch
+and roll. Both axles use trackWidth. Terrain above that plane plus clearance blocks
+the body, including both overhangs. Turns use the lower of the two endpoint planes
+across the swept hull, which can overstate contact at grade transitions.
+The model omits suspension, steering rate and tyre slip.
 
 A target accepts either final gear unless direction is nose-in (forward) or reverse-in.
 Default position and heading tolerances are 0.05 m and 0.02 rad. Numerical slack is 1e-8.
@@ -82,13 +85,16 @@ The envelope is a MultiPolygon of closed rings, exterior first and holes followi
 Straight sweeps are exact rectangles before rounding. Curves are conservative polygonal
 approximations. Chords span at most 0.1 m and 0.04 rad of turn. Each endpoint rectangle
 expands by the furthest corner radius times (1 - cos(half the turn)) before convex hulling.
-For each turn the envelope uses endpoint boxes and circular sectors bounded by outer
-tangents and inner chords. Coordinates snap to a nanometre grid before a single path union.
+Coordinates snap to a nanometre grid for each move's union of chord hulls.
+If clipping a move or merging moves fails, the envelope uses the convex hull of all
+unsnapped parts. This can fill gaps inside turns. Collision checks are independent.
 Clearances use the minimum Euclidean gap between the unsnapped
 chord prisms and each obstacle, so curved or sloping cases can understate separation.
 
 Failure reports the closest reachable sample (pose and closest), targetFree at the exact
 target, and the reason and IDs for the first contact on the best blocked trial.
+The termination field distinguishes start blocked, search cap and search exhausted (empty queue).
+When the exact target is blocked, targetObstruction gives its reason and obstacle IDs.
 Trials rank by distance at the last clear pose plus axle radius times absolute heading error.
 On budget exhaustion
 the reason is search cap and obstruction retains that trial when available. Turning radius

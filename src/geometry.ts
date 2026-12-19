@@ -31,8 +31,12 @@ export function chord(a: Pose, b: Pose, v: Profile, padding = 0) {
       corners.push([u - w * s, y + w * c], [u + w * s, y - w * c]);
     }
   }
-  corners.sort(([x, y], [u, z]) => x - u || y - z);
-  return [...chain(corners), ...chain(corners.reverse())];
+  return hull(corners);
+}
+
+function hull(points: Point[]) {
+  points.sort(([x, y], [u, z]) => x - u || y - z);
+  return [...chain(points), ...chain(points.reverse())];
 }
 
 function contains(ring: Point[], [x, y]: Point) {
@@ -71,10 +75,32 @@ export function gap(r: Point[], s: Point[]) {
   return best;
 }
 
-export function union(rings: Point[][]) {
-  const snap = (x: number) => Math.round(x * 1e9) / 1e9;
-  const parts = rings.map(r => [r.map(([x, y]): Point => [snap(x), snap(y)])]);
-  return clipping.union(parts[0]!, ...parts.slice(1));
+// Merge neighbours first so the clipper never has to intersect all the
+// overlapping body rectangles in a long turn at once.
+function merge(rings: Point[][]): Point[][][] {
+  if (rings.length === 1) {
+    const snap = (x: number) => Math.round(x * 1e9) / 1e9;
+    const ring = rings[0]!.map(([x, y]): Point => [snap(x), snap(y)]);
+    return [[[...ring, ring[0]!]]];
+  }
+  const mid = Math.floor(rings.length / 2);
+  const left = merge(rings.slice(0, mid));
+  const right = merge(rings.slice(mid));
+  return left.length && right.length ? clipping.union(left, right) : [];
+}
+
+export function union(moves: Point[][][]) {
+  try {
+    const parts = moves.map(merge);
+    if (parts.every(p => p.length)) {
+      const merged = parts.length === 1 ? parts[0]! : clipping.union(parts[0]!, ...parts.slice(1));
+      if (merged.length) return merged;
+    }
+  } catch {
+    // Near-coincident edges can prevent the clipper from closing a ring.
+  }
+  const ring = hull(moves.flat(2));
+  return [[[...ring, ring[0]!]]];
 }
 
 export function bounds(points: Point[]) {
