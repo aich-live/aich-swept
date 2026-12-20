@@ -1,140 +1,269 @@
 # aich-swept
 
-Low-speed vehicle manoeuvres on planar sites, with wheel-track elevations.
-ES modules for Node.js 22 or later. MIT OR Apache-2.0.
+Plan low-speed vehicle manoeuvres and measure the space the body occupies along the route.
+
+[![CI][ci-img]][ci] [![npm][npm-img]][npm] [![License][license-img]][license]
+
+## What it does
+
+- Find forward and reverse paths with Hybrid A* and [Reeds and Shepp (1990)][rs] curves.
+- Compute swept polygons and minimum gaps to obstacles in metres.
+- Check headroom, steps, grade and underbody clearance using four wheel tracks.
+- Construct parking targets in a local Cartesian frame with headings in radians.
+- Provide Thai bay dimensions from Ministerial Regulation No. 41 (1994), clauses 1, 2 and 4.
+
+## Install
+
+Run `npm install aich-swept`. Use ES modules with Node.js 22 or later.
+
+## Quick start
+
+<!-- #region quick -->
+Reverse a car seven metres on an open, level site.
 
 ```js
 import { car, plan } from "aich-swept";
 
-const result = plan({
-  profile: car,
-  start: { x: 7, y: 0, heading: 0 },
-  target: { x: 0, y: 0, heading: 0, direction: "reverse-in" },
-  obstacles: [{
-    id: "back", kind: "wall", bottomM: 0, topM: 3,
-    polygon: [[-2, -2], [-1, -2], [-1, 2], [-2, 2]],
-  }],
-});
-if (result.ok) console.log(result.length, result.envelope, result.clearances);
-else console.log(result.pose, result.reason, result.ids);
+const start = { x: 7, y: 0, heading: 0 };
+const target = { x: 0, y: 0, heading: 0, direction: "reverse-in" };
+const route = plan({ profile: car, start, target });
+if (!route.ok) {
+  throw new Error(route.reason);
+}
+console.log(route.length, "m");
+console.log(route.directionChanges, "gear changes");
 ```
 
-| Quantity | Unit or convention |
+```text
+7 m
+0 gear changes
+```
+<!-- #endregion quick -->
+
+## API
+
+<!-- #region api -->
+### Vehicles and coordinates
+
+| Export | Meaning |
 | --- | --- |
-| x, y | metres at rear axle midpoint in a local Cartesian frame |
-| heading | radians counterclockwise from +x along the vehicle nose |
-| dimensions, distances, tolerances | metres, except heading tolerance in radians |
-| ground, bottomM, topM | metres above a common datum |
-| headroomM | metres above ground, site-wide or inside one polygon |
-| maxGrade | absolute rise divided by horizontal run |
-| maxStep | metres of vertical discontinuity |
-| steer | +1 left lock, 0 straight, -1 right lock |
-| move distance | signed metres of rear axle travel, negative in reverse |
+| `Point` | Pair `[x, y]` in metres |
+| `Pose` | Rear axle midpoint `x`, `y` and nose `heading` in radians counterclockwise from +x |
+| `Move` | Signed `distance` in metres (negative for reverse) and `steer` (1 left, 0 straight, −1 right) |
+| `Profile` | Vehicle dimensions and terrain limits below |
+| `car`, `van` | Toyota Yaris and Ford Transit Custom profiles with [documented assumptions][guide] |
 
-## Planning
+A `Profile` records `basis` (source), `length`, `width`, `height`, `wheelbase`, `frontOverhang`,
+`rearOverhang`, `trackWidth`, `kerbRadius`, `clearance` and `maxStep` in metres.
+`maxGrade` is absolute rise divided by horizontal run.
 
-Supply simple, nondegenerate obstacle polygons with distinct IDs. The kind is descriptive.
-Space outside obstacles is open. Model site limits explicitly. The body spans the lowest
-wheel level plus clearance to the highest wheel level plus height. A roof at exactly the
-vehicle height fits. Horizontal contact with a wall blocks travel. Low objects below the belly
-are clear. Tyres have no collision volume.
+### axleRadius
 
-Ground defaults to zero. Supply a pure height function of x and y or an array of triangles
-with three [x,y,z] vertices each. Triangles must tile the travel area without interior overlap.
-Wheel chords are cut at triangle edges. Missing support is reported as a step.
-A callback requires a finite positive site.minFeatureWidth in metres. Declare the narrowest
-terrain feature. Wheel samples and footprint scan lines are spaced at most half that width
-apart. An isolated rise much larger than the local trend is treated as a step. Very small
-widths can be expensive. Calls requiring over 100000 subdivisions per axis are refused.
-Triangle heights are checked at vertices of each face clipped to the swept body hull.
-At each chord endpoint a least-squares plane through the four wheel heights models pitch
-and roll. Both axles use trackWidth. Terrain above that plane plus clearance blocks
-the body, including both overhangs. Turns use the lower of the two endpoint planes
-across the swept hull, which can overstate contact at grade transitions.
-The model omits suspension, steering rate and tyre slip.
+    axleRadius(v: Profile): number
 
-A target accepts either final gear unless direction is nose-in (forward) or reverse-in.
-Default position and heading tolerances are 0.05 m and 0.02 rad. Numerical slack is 1e-8.
-Alternatively, target.bayFit replaces both tolerances with a rectangle centred on the body
-at the target pose and aligned to the target heading. Supply length, width, sideMargin and
-endMargin in metres. All four padded body corners must fit (1e-9 m slack). With direction set,
-the rear axle must enter across the approach end in that gear and remain inside until the stop.
-The approach end lies behind the target for nose-in and ahead of it for reverse-in.
-For aich's 4.91 × 1.87 m car, use `{ length: 5.5, width: 2.6, endMargin: 0.245, sideMargin: 0.3 }`
-to require a 5.40 × 2.47 m parking box. Site collisionMargin independently expands the
-swept body on all sides for obstacles and envelope (default zero, 0.30 m for aich).
-The parallel, perpendicular and angled helpers take a Bay with centre pose (heading along
-the aisle), width, length, profile and direction. The angled helper takes a second argument
-in radians. Each returns a polygon and a centred target with zero tolerances. The helper
-rotates the nose by another half turn for reverse entry. These helpers ignore entry edges.
+| Parameter | Unit | Meaning |
+| --- | --- | --- |
+| v | m | Vehicle geometry |
 
-The solver tries straight-bend-straight travel and analytic expansion using
-[Reeds and Shepp (1990)](https://doi.org/10.2140/pjm.1990.145.367).
-It solves the first-to-last circle centre vector for CSC, CCC, CCCC, CCSC, CSCC and
-CCSCC words. For the first 30 settlements Hybrid A* estimates remaining travel by exact-pose
-Reeds–Shepp distance. Later it uses the larger of straight-line distance and turning radius
-times heading error. Priority adds twice the estimate to travel and 3 m per gear change.
-After the initial trials, every 32nd settlement within three radii tries an analytic finish.
-Cells distinguish bay entry, gear, 72 headings and 0.2 m position bins. Moves are 0.5 m.
-Equal priorities retain insertion order. The default poseCap is 200000 settled cells.
-Analytic trials and interpolation samples do not consume extra cells.
+Returns the rear axle radius in metres at full lock.
+Computes √(kerbRadius² − wheelbase²) − trackWidth/2 without validation.
+An impossible geometry can give NaN or a nonpositive result.
 
-Success includes signed moves, sampled poses, gearChanges (indices of cusp poses),
-directionChanges, unsigned length, poseCount, envelope and clearances by ID.
-The envelope is a MultiPolygon of closed rings, exterior first and holes following.
-Straight sweeps are exact rectangles before rounding. Curves are conservative polygonal
-approximations. Chords span at most 0.1 m and 0.04 rad of turn. Each endpoint rectangle
-expands by the furthest corner radius times (1 - cos(half the turn)) before convex hulling.
-For each turn the envelope takes the convex hull of its chords and removes a polygon
-inscribed in the inner turning circle. This can include extra space near the ends of a turn.
-Coordinates snap to a nanometre grid. If clipping a move or merging moves fails,
-the envelope uses the convex hull of all
-unsnapped parts. This can fill gaps inside turns. Collision checks are independent.
-Clearances use the minimum Euclidean gap between the unsnapped
-chord prisms and each obstacle, so curved or sloping cases can understate separation.
+### advance
 
-Failure reports the closest reachable sample (pose and closest), targetFree at the exact
-target, and the reason and IDs for the first contact on the best blocked trial.
-The termination field distinguishes start blocked, search cap and search exhausted (empty queue).
-When the exact target is blocked, targetObstruction gives its reason and obstacle IDs.
-Trials rank by distance at the last clear pose plus axle radius times absolute heading error.
-On budget exhaustion
-the reason is search cap and obstruction retains that trial when available. Turning radius
-is the fallback for exhausted motion choices without a measured obstruction.
-A failed search cannot prove impossibility. Discretisation, pruning and the cap can affect
-verdicts. Paths need not be optimal. Pose counts and lengths can differ from a lattice-only
-bay search because analytic segments have continuous lengths and stopping uses pose tolerances.
+    advance(p: Pose, m: Move, radius: number): Pose
 
-## Vehicle data
+| Parameter | Unit | Meaning |
+| --- | --- | --- |
+| p | m, rad | Initial pose |
+| m | m, steering sign | One straight or circular move |
+| radius | m | Positive rear axle turn radius |
 
-* [Toyota UK Yaris specifications, p. 3][toyota] give length 3.940, width 1.745, height 1.500,
-  wheelbase 2.560, front and rear overhangs 0.790 and 0.590 m, tyre turning radius 5.2 m
-  and body turning radius 5.5 m. The lower front track value is 1.521 m.
-  Clearance 0.13 m, grade 0.25 and step 0.05 m are unverified.
-* [Ford UK Transit Custom L1 DCiV, 16-inch wheels][ford] gives length 5.050, width including
-  mirrors 2.275, height 1.968 and wheelbase 3.100 m. Half the 10.9 m kerb circle is 5.45 m.
-  Track 1.73 m, front and rear overhangs 1.00 and 0.95 m, clearance 0.15 m, grade 0.20 and step 0.06 m
-  are unverified assumptions.
+Returns the new pose with unwrapped heading. Inputs are unchecked. Zero radius can produce NaN.
 
-The estimated rear axle radius is sqrt(kerbRadius² - wheelbase²) - trackWidth/2.
-Mirror width and rectangular corners can introduce discrepancies with measured turning circles.
+### reedsShepp
 
+    reedsShepp(p: Pose, q: Pose, radius: number, preferredGear?: number): Move[]
+
+| Parameter | Unit | Meaning |
+| --- | --- | --- |
+| p | m, rad | Start |
+| q | m, rad | Goal |
+| radius | m | Minimum rear axle radius |
+| preferredGear | sign | Break final gear ties with 1 forward, −1 reverse or 0 either (default) |
+
+Returns the shortest candidate found in open space. Zero travel gives an empty array.
+Throws `RangeError` for a nonpositive or nonfinite radius.
+
+### lengthOf
+
+    lengthOf(moves: Move[]): number
+
+| Parameter | Unit | Meaning |
+| --- | --- | --- |
+| moves | m | Sequence of signed moves |
+
+Returns total absolute travel in metres, including reverse. Empty input gives zero.
+Distances are unchecked.
+
+### plan
+
+    plan(input: Site)
+
+| Parameter | Unit | Meaning |
+| --- | --- | --- |
+| input | m, rad | Site with `start` pose, `target` and vehicle `profile` |
+
+| Export | Fields and conventions |
+| --- | --- |
+| `Site` | Optional `obstacles`, `ground`, `headroomM`, `collisionMargin` (0 m), `poseCap` (200000) |
+| `Target` | Pose with optional `direction`, `positionTolerance` (0.05 m) and `headingTolerance` (0.02 rad) |
+| `Entry` | `"nose-in"` for final forward travel or `"reverse-in"` for reverse |
+| `Obstacle` | Unique `id`, descriptive `kind`, `polygon` of points, `bottomM`, `topM`, optional `headroomM` |
+| `Triangle` | Three `[x, y, z]` vertices in metres |
+| `Ground` | Triangle array or height callback requiring positive `Site.minFeatureWidth` in metres |
+
+`Target.bayFit` replaces pose tolerances with `length`, `width`, `sideMargin` and `endMargin` in metres.
+See the [guide][guide] for entry rules and terrain sampling.
+
+| Result | Fields |
+| --- | --- |
+| Both | `ok` and settled cell count `poseCount` |
+| Success | `moves`, sampled `poses`, `length` in metres, `gearChanges` indices, `directionChanges` |
+| Geometry | `envelope` as closed polygon rings (outer first), `clearances` as `id` and `distance` in metres |
+| Failure | `termination`, `reason`, `ids`, nearest `pose`, `closest` score and `targetFree` |
+| Optional diagnostics | `obstruction` on a blocked trial and `targetObstruction` at the goal |
+
+Throws `RangeError` for invalid poses, inconsistent dimensions, invalid margins or tolerances,
+invalid pose caps, malformed obstacle coordinates or height order, degenerate terrain triangles
+and missing or excessively small callback sampling widths.
+
+### Parking bays
+
+`Bay` takes a `centre` pose facing along the aisle, `width` and `length` in metres, `profile` and
+`direction`. Each helper returns a four-point polygon and a centred target with zero tolerances.
+Reverse entry rotates the nose by π. Each throws `RangeError` if the body exceeds either dimension.
+
+`thaiBays` provides `perpendicular`, `parallel` and `angledAbove30` sizes, `headroomM` and `basis`.
+See the [dimensions and exclusions][guide].
+
+### parallel
+
+    parallel(b: Bay): { target: Target, polygon: Point[] }
+
+| Parameter | Unit | Meaning |
+| --- | --- | --- |
+| b | m, rad | Bay along the aisle |
+
+### perpendicular
+
+    perpendicular(b: Bay): { target: Target, polygon: Point[] }
+
+| Parameter | Unit | Meaning |
+| --- | --- | --- |
+| b | m, rad | Bay across the aisle |
+
+### angled
+
+    angled(b: Bay, angle: number): { target: Target, polygon: Point[] }
+
+| Parameter | Unit | Meaning |
+| --- | --- | --- |
+| b | m, rad | Bay at a specified angle |
+| angle | rad | Counterclockwise rotation from aisle heading |
+<!-- #endregion api -->
+
+## Worked examples
+
+<!-- #region worked -->
+### Turn left through 90 degrees
+
+A quarter circle of radius 5 m ends one radius along each axis.
+Its length is 5π/2 m.
+
+```js
+import { advance } from "aich-swept";
+
+const start = { x: 0, y: 0, heading: 0 };
+const move = { steer: 1, distance: 5 * Math.PI / 2 };
+const end = advance(start, move, 5);
+console.log(end.x.toFixed(2), end.y.toFixed(2), move.distance.toFixed(2));
+```
+
+```text
+5.00 5.00 7.85
+```
+
+### Centre a car in a parallel bay
+
+The rear axle sits half a body length minus the rear overhang behind the bay centre.
+For the [Yaris][toyota] that offset is 3.94/2 − 0.59 = 1.38 m.
+
+```js
+import { car, parallel, thaiBays } from "aich-swept";
+
+const centre = { x: 10, y: 2, heading: 0 };
+const bay = parallel({ ...thaiBays.parallel, centre, profile: car, direction: "nose-in" });
+console.log(bay.target.x.toFixed(2), bay.target.y.toFixed(2));
+```
+
+```text
+8.62 2.00
+```
+<!-- #endregion worked -->
+
+## Validation
+
+<!-- #region validation -->
+- [Curve tests][curves] replay paths over a pose grid and compare lengths with short move sequences.
+- [Envelope tests][sweeps] check containment, both steering signs and 2,000 seeded open-site plans.
+- [Site tests][sites] compare a quarter turn with annulus bounds to within 2 mm.
+- [Terrain tests][terrain] and [bay tests][bays] exercise ground contact and directed entry.
+- The [example runner][runner] compares all three examples with their printed output.
+<!-- #endregion validation -->
+
+## Limits
+
+<!-- #region limits -->
+- A failed search cannot prove impossibility. The search cap and grid can exclude valid paths.
+- A successful path need not be optimal. Conservative hulls can overstate swept area.
+- Model boundaries explicitly. The planner assumes open space outside obstacles.
+- The model omits suspension, tyre volume, slip and steering rate.
+- Vehicle assumptions and bay dimensions alone cannot establish regulatory compliance.
+<!-- #endregion limits -->
+
+## Determinism and platforms
+
+Equal priorities retain insertion order. Use a pure ground function for reproducible searches.
+CI targets Linux x64 and arm64, macOS and Windows on Node.js 22.
+
+## Development
+
+Run `npm ci`, then `npm test` for numeric lint, compilation, library tests and examples.
+Run `npm run build` and `node --test test/examples.mjs` to check the examples alone.
+Use `npm run site:dev` for a preview and `npm run site:build` for static files.
+
+## License
+
+[MIT][license] OR [Apache-2.0][apache]. See [NOTICE][notice] for the Reeds–Shepp method
+and dependency attribution.
+
+<!-- #region sources -->
+[ci-img]: https://github.com/aich-live/aich-swept/actions/workflows/ci.yml/badge.svg
+[ci]: https://github.com/aich-live/aich-swept/actions/workflows/ci.yml
+[npm-img]: https://img.shields.io/npm/v/aich-swept
+[npm]: https://www.npmjs.com/package/aich-swept
+[license-img]: https://img.shields.io/npm/l/aich-swept
+[guide]: https://swept.aich.live/guide.html
+[rs]: https://doi.org/10.2140/pjm.1990.145.367
 [toyota]: https://media.toyota.co.uk/wp-content/uploads/sites/5/pdf/250327-Yaris-Tech-Specs.pdf
-[ford]: https://www.ford.co.uk/content/dam/guxeu/uk/documents/price-list/commercial-vehicles/PL-New_Transit_Custom-20_January_2023.pdf#page=52
-
-## Thai parking dimensions
-
-[Ministerial Regulation No. 41 (B.E. 2537), clauses 1–4][thai] repeals clause 5 of
-No. 7 (B.E. 2517). Clause 2 specifies the dimensions in thaiBays. Perpendicular bays
-(excluding one-way aisles) are 2.40 × 5.00 m, parallel or below 30° are 2.40 × 6.00 m
-and oblique above 30° are 2.40 × 5.50 m. The helper data assigns no category at exactly 30°.
-Clause 4 gives 2.10 m general headroom. Exceptions, circulation requirements and local
-rules are outside the calculation.
-
-[thai]: https://www.baanwan.go.th/www/file/law/file7.43.pdf
-
-## Verification
-
-Run `npm ci` then `npm test` for numeric lint, strict compilation and Node tests.
-The garage and confined turn fixtures print elapsed milliseconds and settled counts.
-The prepack script builds dist.
+[license]: https://github.com/aich-live/aich-swept/blob/main/LICENSE-MIT
+[apache]: https://github.com/aich-live/aich-swept/blob/main/LICENSE-APACHE
+[notice]: https://github.com/aich-live/aich-swept/blob/main/NOTICE
+[curves]: https://github.com/aich-live/aich-swept/blob/main/test/reeds.test.js
+[sweeps]: https://github.com/aich-live/aich-swept/blob/main/test/envelope.test.js
+[sites]: https://github.com/aich-live/aich-swept/blob/main/test/site.test.js
+[terrain]: https://github.com/aich-live/aich-swept/blob/main/test/terrain.test.js
+[bays]: https://github.com/aich-live/aich-swept/blob/main/test/parity.test.js
+[runner]: https://github.com/aich-live/aich-swept/blob/main/test/examples.mjs
+<!-- #endregion sources -->

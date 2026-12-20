@@ -1,0 +1,5 @@
+{
+  "name": "aich-live-swept-site",
+  "assets": { "directory": "./.vitepress/dist" },
+  "routes": [{ "pattern": "swept.aich.live", "custom_domain": true }]
+}

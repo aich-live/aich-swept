@@ -1,6 +1,6 @@
 {
   "name": "aich-swept",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Vehicle swept paths and manoeuvre checks",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -19,7 +19,9 @@
     "build": "tsc",
     "prepack": "npm run build",
     "test": "npx aich-numcheck lint src && npm run build && node --test",
-    "pretest": "tsc -p tsconfig.lint.json"
+    "pretest": "tsc -p tsconfig.lint.json",
+    "site:dev": "npm run build && vitepress dev site",
+    "site:build": "npm run build && vitepress build site"
   },
   "dependencies": {
     "@stdlib/math-base-special-atan2": "0.3.1",
@@ -30,6 +32,13 @@
   "devDependencies": {
     "@types/node": "22.20.8",
     "aich-numcheck": "https://codeload.github.com/aich-live/aich-numcheck/tar.gz/6ff61e564baedd80a9ef9d4835f25afcac8b0ae1",
-    "typescript": "5.9.3"
-  }
+    "typescript": "5.9.3",
+    "vitepress": "1.6.4",
+    "vue": "3.5.22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aich-live/aich-swept.git"
+  },
+  "homepage": "https://swept.aich.live"
 }
