@@ -24,14 +24,14 @@ Each call plans a left turn through a 3.2 m gate on a level plot with walls, a t
 The time includes the body envelope and obstacle clearances. Plans per second is the reciprocal
 of the median time in seconds.
 
-@@MACHINE@@, Node.js @@NODE@@.
+Intel Xeon Platinum 8255C at 2.50 GHz (Linux x64), Node.js v22.23.3.
 
 | Vehicle | Median ms | Plans/s |
 | --- | ---: | ---: |
-| Transit Custom | @@VAN_MS@@ | @@VAN_RATE@@ |
-| Yaris | @@CAR_MS@@ | @@CAR_RATE@@ |
+| Transit Custom | 4.18 | 239 |
+| Yaris | 4.24 | 236 |
 
-@@MATCHED@@ of 3 published examples matched their printed answers.
+3 of 3 published examples matched their printed answers.
 <!-- #endregion performance -->
 
 Run `node bench/site.mjs` after building. Each vehicle gets one warm-up call, followed by
