@@ -4,13 +4,38 @@ Plan low-speed vehicle manoeuvres and measure the space the body occupies along 
 
 [![CI][ci-img]][ci] [![npm][npm-img]][npm] [![License][license-img]][license]
 
-## What it does
+## Why use it
 
-- Find forward and reverse paths with Hybrid A* and [Reeds and Shepp (1990)][rs] curves.
-- Compute swept polygons and minimum gaps to obstacles in metres.
-- Check headroom, steps, grade and underbody clearance using four wheel tracks.
-- Construct parking targets in a local Cartesian frame with headings in radians.
-- Provide Thai bay dimensions from Ministerial Regulation No. 41 (1994), clauses 1, 2 and 4.
+<!-- #region why -->
+- Plan forward and reverse moves together and see where the driver changes gear.
+- Check the space between sampled positions. The planner encloses the moving body through each turn
+  and reports the minimum gap to each obstacle in metres.
+- Specify nose-in or reverse-in entry and check that the whole vehicle fits inside the bay margins.
+- Check steps, grade, underbody clearance and headroom along the route using four wheel tracks.
+- Construct parallel, perpendicular or angled targets from a bay centre and vehicle dimensions.
+
+A failed search does not prove that a manoeuvre is impossible.
+<!-- #endregion why -->
+
+## Performance
+
+<!-- #region performance -->
+Each call plans a left turn through a 3.2 m gate on a level plot with walls, a tree and a parked car.
+The time includes the body envelope and obstacle clearances. Plans per second is the reciprocal
+of the median time in seconds.
+
+@@MACHINE@@, Node.js @@NODE@@.
+
+| Vehicle | Median ms | Plans/s |
+| --- | ---: | ---: |
+| Transit Custom | @@VAN_MS@@ | @@VAN_RATE@@ |
+| Yaris | @@CAR_MS@@ | @@CAR_RATE@@ |
+
+@@MATCHED@@ of 3 published examples matched their printed answers.
+<!-- #endregion performance -->
+
+Run `node bench/site.mjs` after building. Each vehicle gets one warm-up call, followed by
+sequential calls for 28 seconds. The script checks each result against the warm-up outside the timer.
 
 ## Install
 
@@ -124,6 +149,7 @@ Distances are unchecked.
 | `Ground` | Triangle array or height callback requiring positive `Site.minFeatureWidth` in metres |
 
 `Target.bayFit` replaces pose tolerances with `length`, `width`, `sideMargin` and `endMargin` in metres.
+The search combines Hybrid A* with [Reeds and Shepp (1990)][rs] curves.
 See the [guide][guide] for entry rules and terrain sampling.
 
 | Result | Fields |
@@ -145,6 +171,7 @@ and missing or excessively small callback sampling widths.
 Reverse entry rotates the nose by π. Each throws `RangeError` if the body exceeds either dimension.
 
 `thaiBays` provides `perpendicular`, `parallel` and `angledAbove30` sizes, `headroomM` and `basis`.
+The dimensions refer to Thai Ministerial Regulation No. 41 (1994), clauses 1, 2 and 4.
 See the [dimensions and exclusions][guide].
 
 ### parallel
