@@ -4,6 +4,12 @@ Plan low-speed vehicle manoeuvres and measure the space the body occupies along 
 
 [![CI][ci-img]][ci] [![npm][npm-img]][npm] [![License][license-img]][license]
 
+[![Van turning through a gate with its body and wheel paths](https://raw.githubusercontent.com/aich-live/aich-swept/main/docs/demo.webp)](https://swept.aich.live)
+
+**[Live demo](https://swept.aich.live)** · [Guide](https://swept.aich.live/guide) · [Examples](https://swept.aich.live/examples) · [API](https://swept.aich.live/api) · [Validation](https://swept.aich.live/validation)
+
+**Speed:** a collision-checked left turn through a gate in 4.2 ms. [Conditions and more figures](#performance)
+
 ## Why use it
 
 <!-- #region why -->
