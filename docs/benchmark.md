@@ -94,3 +94,16 @@ costs. A larger percentage can reflect a smaller total sample count.
 | Heuristic | 0.21% | 0.43% |
 | Receipt | 0.85% | 3.69% |
 | Other | 1.07% | 3.14% |
+
+## Random parking courts
+
+After building, run `node bench/sweep/run.js 17 12 2000` for twelve courts at seed 17 and a limit of
+2,000 poses per search. The generator varies the gate, driveway, court, garage door and parking direction.
+It uses a synthetic vehicle and flat ground. These samples exercise the planner and do not estimate the
+frequency of any layout in the field.
+
+Each JSON line gives the seed, zero-based index, dimensions in metres, approximate free area in square
+metres, outcome, poses and planning time in milliseconds. Successful routes must pass the same clearance,
+entry and final position checks as the fixed benchmarks. A search that reaches the pose cap is inconclusive.
+Use `bash bench/sweep/run.sh 17 2 12 2000` to process seeds 17 and 18 concurrently on two available cores.
+The wrapper emits results in seed order after both workers succeed.
